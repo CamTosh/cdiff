@@ -1,5 +1,5 @@
-//! Line/structure extractors for non-code formats: JSON, YAML, TOML, Markdown
-//! and SQL.
+//! Line/structure extractors for non-code formats: JSON, YAML, TOML, Markdown,
+//! SQL and Prisma schemas.
 //!
 //! These are not tree-sitter parsers. They extract stable, addressable units
 //! (object keys, document sections, SQL tables/columns/statements) so a
@@ -25,6 +25,7 @@ pub fn parse_document(language: Language, path: &str, source: &str) -> FileUnit 
         Language::Toml => (toml::parse_toml(path, source), false, Vec::new()),
         Language::Sql => (parse_sql(path, source), false, Vec::new()),
         Language::Markdown => (parse_markdown(path, source), false, Vec::new()),
+        Language::Prisma => (parse_prisma(path, source), false, Vec::new()),
         _ => (Vec::new(), false, Vec::new()),
     };
     let quality = if degraded {
@@ -1021,6 +1022,222 @@ fn atx_heading(line: &str) -> Option<(usize, String)> {
     }
     let text = rest.trim_end_matches('#').trim().to_string();
     Some((hashes, text))
+}
+
+// ---------------------------------------------------------------------------
+// Prisma schema
+// ---------------------------------------------------------------------------
+
+/// Prisma schemas are block-oriented: `model`, `enum`, `type`, `view`,
+/// `datasource` and `generator` blocks with fields, enum values and block
+/// attributes (`@@index`, `@@map`, ...). This is a conservative line/block
+/// extractor rather than the tree-sitter-prisma crate, which requires Rust 1.90
+/// while cdiff still supports 1.87.
+fn parse_prisma(path: &str, source: &str) -> Vec<Symbol> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut symbols = Vec::new();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let header = prisma_without_comment(lines[idx]).trim().to_string();
+        let Some((keyword, name)) = prisma_block_header(&header) else {
+            idx += 1;
+            continue;
+        };
+        let start_line = idx as u32 + 1;
+        let mut depth = prisma_brace_delta(&header);
+        let mut end = idx;
+        while depth > 0 && end + 1 < lines.len() {
+            end += 1;
+            depth += prisma_brace_delta(&prisma_without_comment(lines[end]));
+        }
+        let body_start = idx + 1;
+        let body_end = end.min(lines.len().saturating_sub(1));
+        let is_config = matches!(keyword, "datasource" | "generator");
+        let kind = match keyword {
+            "enum" => SymbolKind::Enum,
+            "type" => SymbolKind::TypeAlias,
+            "model" | "view" => SymbolKind::Struct,
+            _ => SymbolKind::Const,
+        };
+        let body_text = if body_start <= body_end {
+            lines[body_start..=body_end]
+                .iter()
+                .map(|line| prisma_without_comment(line))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            String::new()
+        };
+        let body_tokens = if is_config {
+            tokenize(&body_text)
+        } else {
+            Vec::new()
+        };
+        emit(
+            &mut symbols,
+            kind,
+            &name,
+            &name,
+            None,
+            path,
+            line_range(start_line, (end as u32) + 1),
+            header,
+            tokenize(keyword),
+            body_tokens,
+        );
+        if !is_config {
+            let mut line_idx = body_start;
+            while line_idx < end {
+                let first = prisma_without_comment(lines[line_idx]).trim().to_string();
+                if first.is_empty() || first == "}" {
+                    line_idx += 1;
+                    continue;
+                }
+                if first.starts_with("@@") {
+                    emit(
+                        &mut symbols,
+                        SymbolKind::Const,
+                        &first,
+                        format!("{name}.{first}"),
+                        Some(name.clone()),
+                        path,
+                        line_range(line_idx as u32 + 1, line_idx as u32 + 1),
+                        first.clone(),
+                        tokenize(&first),
+                        Vec::new(),
+                    );
+                    line_idx += 1;
+                    continue;
+                }
+                let field_start = line_idx;
+                let mut field_text = first.clone();
+                while prisma_nesting(&field_text) > 0 && line_idx + 1 < end {
+                    line_idx += 1;
+                    field_text.push(' ');
+                    field_text.push_str(prisma_without_comment(lines[line_idx]).trim());
+                }
+                let field_end = line_idx;
+                if let Some((field_name, rest)) = prisma_field(&field_text) {
+                    emit(
+                        &mut symbols,
+                        SymbolKind::Field,
+                        &field_name,
+                        format!("{name}.{field_name}"),
+                        Some(name.clone()),
+                        path,
+                        line_range(field_start as u32 + 1, field_end as u32 + 1),
+                        rest.clone(),
+                        tokenize(&rest),
+                        Vec::new(),
+                    );
+                }
+                line_idx += 1;
+            }
+        }
+        idx = end + 1;
+    }
+    dedupe(symbols)
+}
+
+fn prisma_block_header(line: &str) -> Option<(&'static str, String)> {
+    let mut parts = line.split_whitespace();
+    let keyword = parts.next()?;
+    let keyword = match keyword {
+        "model" => "model",
+        "enum" => "enum",
+        "type" => "type",
+        "view" => "view",
+        "datasource" => "datasource",
+        "generator" => "generator",
+        _ => return None,
+    };
+    let name = parts.next()?.trim_end_matches('{').trim();
+    if name.is_empty() || !line.contains('{') {
+        return None;
+    }
+    Some((keyword, name.to_string()))
+}
+
+fn prisma_field(text: &str) -> Option<(String, String)> {
+    let mut parts = text.split_whitespace();
+    let name = parts.next()?.trim_end_matches(':').to_string();
+    if name.is_empty() || name.starts_with("@@") {
+        return None;
+    }
+    let rest = text[name.len()..].trim().to_string();
+    Some((name, rest))
+}
+
+fn prisma_without_comment(line: &str) -> String {
+    let mut quote = None;
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut idx = 0;
+    while idx < chars.len() {
+        let ch = chars[idx];
+        if let Some(active) = quote {
+            out.push(ch);
+            if ch == active {
+                quote = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            out.push(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == '/' && chars.get(idx + 1) == Some(&'/') {
+            break;
+        }
+        out.push(ch);
+        idx += 1;
+    }
+    out
+}
+
+fn prisma_brace_delta(line: &str) -> i32 {
+    let mut delta = 0;
+    let mut quote = None;
+    for ch in line.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '{' {
+            delta += 1;
+        } else if ch == '}' {
+            delta -= 1;
+        }
+    }
+    delta
+}
+
+fn prisma_nesting(text: &str) -> i32 {
+    let mut depth = 0;
+    let mut quote = None;
+    for ch in text.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '(' || ch == '[' {
+            depth += 1;
+        } else if ch == ')' || ch == ']' {
+            depth -= 1;
+        }
+    }
+    depth
 }
 
 // ---------------------------------------------------------------------------

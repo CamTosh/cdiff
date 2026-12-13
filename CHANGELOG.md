@@ -111,6 +111,11 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
   persistent index;
 - **TOML**: `.toml` is a document format now, with tables, array tables,
   dotted/quoted keys, scalar/array/inline-table values and multi-line strings;
+- **Prisma schemas**: `.prisma` files are parsed as document formats;
+  `model`/`view`/`type`/`enum`/`datasource`/`generator` blocks, fields, enum
+  values and `@@` attributes produce semantic changes. A line/block extractor
+  is used instead of `tree-sitter-prisma` because that crate requires Rust 1.90
+  while cdiff's MSRV is 1.87;
 - **SQL migrations**: `.psql` is recognized as SQL; psql meta-commands and
   `COPY ... FROM stdin` payloads are skipped; dbmate `-- migrate:up` /
   `-- migrate:down` sections become `migrate:up`/`migrate:down` branches, and

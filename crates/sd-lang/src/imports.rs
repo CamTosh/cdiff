@@ -123,7 +123,8 @@ pub fn extract(language: Language, source: &str) -> Vec<String> {
             | Language::Yaml
             | Language::Toml
             | Language::Sql
-            | Language::Markdown => {}
+            | Language::Markdown
+            | Language::Prisma => {}
         }
     }
     out.into_iter().filter(|value| !value.is_empty()).collect()

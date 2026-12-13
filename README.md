@@ -96,6 +96,7 @@ cargo build --release --workspace
 | TOML | `.toml` | tables, array tables, dotted/quoted keys, scalar/array/inline values, multi-line strings | document |
 | Markdown | `.md` `.markdown` | sections (headings and their prose), preamble | document |
 | SQL | `.sql` `.psql` | tables, columns, constraints, indexes, views, functions/types, DDL statements, dbmate `up`/`down` sections | document |
+| Prisma | `.prisma` | models, fields, enums, enum values, composite types, datasource/generator config, `@@` attributes | document |
 
 The semantic matcher is shared across languages. A rename, move, add, remove or
 signature change has the same JSON shape everywhere, and a structural change
@@ -277,7 +278,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Real fixture benchmark
 
-The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 48 real
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 49 real
 old/new cases: a service refactor and a comment/formatting variant for every
 language mode. The service case exercises rename, signature modification,
 addition and removal in one realistic file.
@@ -340,8 +341,8 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 238 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 48-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
-- changed-hunk, snippet-cap, pagination, impact-check, honest-coverage, baseline and pre-edit-reference tests, plus document-format (JSON/YAML/TOML/Markdown/SQL) tests, including an end-to-end throwaway-git-repository contract test;
+- 240 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 49-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- changed-hunk, snippet-cap, pagination, impact-check, honest-coverage, baseline and pre-edit-reference tests, plus document-format (JSON/YAML/TOML/Markdown/SQL/Prisma) tests, including an end-to-end throwaway-git-repository contract test;
 - C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;

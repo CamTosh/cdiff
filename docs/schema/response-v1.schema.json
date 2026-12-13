@@ -53,6 +53,7 @@
         "toml",
         "sql",
         "markdown",
+        "prisma",
         "mixed",
         "unknown"
       ],
@@ -272,6 +273,16 @@
         },
         "impact": {
           "$ref": "#/$defs/impact"
+        },
+        "role": {
+          "enum": [
+            "source",
+            "test",
+            "docs",
+            "migration",
+            "config"
+          ],
+          "description": "Path-based purpose of the file this change lives in. Absent for unrecognized files."
         }
       }
     },

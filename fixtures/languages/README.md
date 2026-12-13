@@ -10,10 +10,10 @@ Each supported code language has two old/new pairs:
 Languages with data members also have a `fields/` pair that renames a field or
 property.
 
-JSON, YAML, TOML, Markdown and SQL have a `service/` pair only. Their extractors
-are heuristic document parsers, so a formatting-only no-op is not asserted.
-TOML also has a `format/` pair because comment/whitespace-only edits are a
-useful regression check for the key/value extractor.
+JSON, YAML, TOML, Markdown, SQL and Prisma have a `service/` pair only. Their
+extractors are heuristic document parsers, so a formatting-only no-op is not
+asserted. TOML also has a `format/` pair because comment/whitespace-only edits
+are a useful regression check for the key/value extractor.
 
 `manifest.json` is the source of truth. Every entry lists the language, case,
 paths and expected `(change type, name)` pairs.
@@ -40,5 +40,5 @@ python3 bench/fixture_bench.py
 
 To add a language, add a directory with `service` and `format` pairs (and
 `fields` where applicable), then add the manifest entries with exact expected
-changes. The test asserts 20 languages/48 cases, so update those counts
+changes. The test asserts 21 languages/49 cases, so update those counts
 deliberately when extending the corpus.

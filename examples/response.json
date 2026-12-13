@@ -23,8 +23,10 @@
     "documents": [
       "json",
       "yaml",
+      "toml",
       "sql",
-      "markdown"
+      "markdown",
+      "prisma"
     ]
   },
   "language": "typescript",
@@ -93,15 +95,16 @@
       "impact": {
         "kind": "stale_references",
         "status": "no_references_found",
-        "method": "text_scan",
+        "method": "index",
         "scope": "inline:new",
         "references": 0,
         "code_references": 0,
         "text_references": 0,
         "sites": [],
         "truncated": false,
-        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
-      }
+        "note": "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references"
+      },
+      "role": "test"
     },
     {
       "id": "chg_7dac1cbb99a0",
@@ -183,15 +186,16 @@
       "impact": {
         "kind": "call_sites",
         "status": "no_references_found",
-        "method": "text_scan",
+        "method": "index",
         "scope": "inline:new",
         "references": 0,
         "code_references": 0,
         "text_references": 0,
         "sites": [],
         "truncated": false,
-        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
-      }
+        "note": "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references"
+      },
+      "role": "test"
     },
     {
       "id": "chg_905a7517d4b7",
@@ -231,7 +235,8 @@
           ],
           "truncated": false
         }
-      ]
+      ],
+      "role": "test"
     },
     {
       "id": "chg_3dc83856f96b",
@@ -275,15 +280,16 @@
       "impact": {
         "kind": "stale_references",
         "status": "no_references_found",
-        "method": "text_scan",
+        "method": "index",
         "scope": "inline:new",
         "references": 0,
         "code_references": 0,
         "text_references": 0,
         "sites": [],
         "truncated": false,
-        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
-      }
+        "note": "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references"
+      },
+      "role": "test"
     }
   ],
   "container_changes": [],
@@ -293,7 +299,8 @@
       "old_path": "fixtures/languages/typescript/service/old.ts",
       "new_path": "fixtures/languages/typescript/service/new.ts",
       "confidence": 1.0,
-      "attributes": {}
+      "attributes": {},
+      "role": "test"
     }
   ],
   "dependency_changes": [],
@@ -324,13 +331,13 @@
     "files_skipped": 0,
     "insertions": 5,
     "deletions": 4,
-    "latency_ms": 1.621125,
+    "latency_ms": 0.629749,
     "timings": {
       "load_ms": 0.0,
-      "parse_ms": 1.464208,
-      "match_ms": 0.145167,
+      "parse_ms": 0.53625,
+      "match_ms": 0.074958,
       "impact_ms": 0.0,
-      "detail_ms": 0.01175,
+      "detail_ms": 0.018541000000000002,
       "render_ms": 0.0
     }
   },
@@ -349,7 +356,7 @@
     "manifest_only": false,
     "impact_scan": {
       "scope": "inline:new",
-      "method": "text_scan",
+      "method": "index",
       "files_scanned": 1,
       "files_total": 1,
       "truncated": false

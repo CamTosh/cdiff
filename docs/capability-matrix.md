@@ -206,9 +206,9 @@ The tests separate three questions:
 
 Current coverage:
 
-- workspace test suite: `cargo test --workspace` (238 tests at this revision);
+- workspace test suite: `cargo test --workspace` (240 tests at this revision);
 - 8-test × 15-language matrix (120 language-mode cases);
-- 48-case real fixture corpus across 15 code languages and 5 document formats, including field pairs and a
+- 49-case real fixture corpus across 15 code languages and 6 document formats, including field pairs and a
   formatting-only no-op pair per language;
 - per-language extraction suites: 34 C-like, 16 TS/JS/TSX, 11 Python and 7 Go
   focused tests covering constants/globals, modules/namespaces, containers,
@@ -263,12 +263,16 @@ covered by a whole-document symbol.
 | YAML | `.yaml` `.yml` | mapping keys with full key paths; scalar values; block scalars; sequences (the containing key is one unit) | anchors/aliases are text; a mapping that contains only child keys is represented by those children |
 | TOML | `.toml` | tables (`[a.b]`), array tables (`[[a]]`), dotted/quoted keys, scalar/array/inline-table values, multi-line strings | inline-table members are one value; duplicate keys collapse; not a full TOML validator |
 | Markdown | `.md` `.markdown` | ATX/setext sections by heading, preamble, section body text | code blocks are not parsed individually; links/emphasis are text |
-| SQL | `.sql` | tables, columns, indexes, views, functions, types/enums, `ALTER TABLE` actions, generic DDL statements | dialect-specific procedural bodies are treated as statements; schema context is not resolved |
+| SQL | `.sql` `.psql` | tables, columns, table constraints, indexes, views, functions, types/enums, `ALTER TABLE` actions, generic DDL statements, dbmate up/down sections | dialect-specific procedural bodies are treated as statements; schema context is not resolved; psql meta-commands and COPY payloads are skipped, variables are plain text |
+| Prisma | `.prisma` | models/views, fields, enums and values, composite types, datasource/generator blocks, `@@` attributes | block/line-oriented; no relation-graph resolution; multi-line `@@` attributes are treated as one line; comments are not semantic |
 
 Malformed JSON is reported as `parse_degraded`, produces a whole-document
 change, and counts in `coverage.files_degraded` rather than disappearing. The
 document formats are not part of `LanguageAdapter::capabilities()` or
 `Language::ALL`; they are listed in `Language::DOCUMENTS`.
+
+Prisma uses a line/block extractor rather than `tree-sitter-prisma`: the
+current 0.2.x crate requires Rust 1.90 and cdiff's MSRV is 1.87.
 
 SQL migration files: dbmate `-- migrate:up` / `-- migrate:down` markers become
 branch paths (`migrate:up`, `migrate:down`); Prisma-style `ALTER TABLE ... ADD

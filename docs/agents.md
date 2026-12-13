@@ -157,7 +157,8 @@ cdiff --old before.ts --new after.ts --language typescript
 | `risk` | Evidence list. `unparsed_changed_files` and `path_scope_excluded_files` mean the negative is incomplete. |
 
 Document formats have their own extractors: JSON/YAML/TOML keys and values,
-Markdown sections, SQL tables/columns/indexes/statements. They are heuristic,
+Markdown sections, SQL tables/columns/indexes/statements, Prisma
+models/fields/enums. They are heuristic,
 not full parsers; malformed JSON (including trailing non-whitespace content or
 more than 128 nesting levels) is reported as `parse_degraded` and still
 produces a whole-document change. JSONC comments and trailing commas are

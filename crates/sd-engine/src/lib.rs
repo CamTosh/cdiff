@@ -1379,6 +1379,7 @@ fn default_path(language: Language) -> &'static str {
         Language::Toml => "input.toml",
         Language::Sql => "input.sql",
         Language::Markdown => "input.md",
+        Language::Prisma => "input.prisma",
     }
 }
 

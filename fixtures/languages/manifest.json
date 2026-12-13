@@ -706,5 +706,21 @@
     "old": "toml/format/old.toml",
     "new": "toml/format/new.toml",
     "expected": []
+  },
+  {
+    "language": "prisma",
+    "case": "service",
+    "old": "prisma/service/old.prisma",
+    "new": "prisma/service/new.prisma",
+    "expected": [
+      {
+        "type": "add",
+        "name": "name"
+      },
+      {
+        "type": "add",
+        "name": "@@index([name])"
+      }
+    ]
   }
 ]

@@ -140,6 +140,7 @@ pub fn diff_symbols_with_containers(
         &mut pairs,
         &mut old_used,
         &mut new_used,
+        context,
     );
     match_fuzzy(
         old_symbols,
@@ -765,6 +766,7 @@ fn match_same_file_signature(
     pairs: &mut Vec<Pair>,
     old_used: &mut [bool],
     new_used: &mut [bool],
+    context: &MatchContext,
 ) {
     for (old_idx, old_sym) in old.iter().enumerate() {
         if old_used[old_idx] {
@@ -773,9 +775,15 @@ fn match_same_file_signature(
         let mut best: Option<(usize, u32, f64)> = None;
         let mut viable = 0usize;
         for (new_idx, new_sym) in new.iter().enumerate() {
+            let same_file = new_sym.file == old_sym.file
+                || context
+                    .file_moves
+                    .get(&old_sym.file)
+                    .map(|moved| moved == &new_sym.file)
+                    .unwrap_or(false);
             if new_used[new_idx]
                 || new_sym.kind != old_sym.kind
-                || new_sym.file != old_sym.file
+                || !same_file
                 || new_sym.signature_hash != old_sym.signature_hash
                 || new_sym.name == old_sym.name
             {

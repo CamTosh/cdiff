@@ -462,3 +462,115 @@ fn toml_comments_inside_arrays_do_not_close_the_value() {
         response.changes
     );
 }
+
+#[test]
+fn prisma_schema_detects_models_fields_enums_and_indexes() {
+    let old = r#"datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id    String @id @default(cuid())
+  email String @unique
+  name  String?
+  posts Post[]
+
+  @@index([email])
+  @@map("users")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+type Address {
+  street String
+}
+"#;
+    let new = r#"datasource db {
+  provider = "postgresql"
+  url      = env("POSTGRES_URL")
+}
+
+model User {
+  id        String @id @default(cuid())
+  email     String @unique
+  fullName  String?
+  posts     Post[]
+  createdAt DateTime @default(now())
+
+  @@index([email])
+  @@index([createdAt])
+  @@map("users")
+}
+
+enum Role {
+  USER
+  ADMIN
+  OWNER
+}
+
+type Address {
+  street String
+  city   String
+}
+"#;
+    let response = diff(Language::Prisma, old, new, "prisma/schema.prisma");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(
+        names.contains(&(ChangeType::Rename, "fullName")),
+        "{names:?}"
+    );
+    assert!(names.contains(&(ChangeType::Add, "createdAt")), "{names:?}");
+    assert!(names.contains(&(ChangeType::Add, "OWNER")), "{names:?}");
+    assert!(names.contains(&(ChangeType::Add, "city")), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .any(|(_, name)| name.contains("@@index([createdAt])")),
+        "{names:?}"
+    );
+    assert!(
+        response
+            .changes
+            .iter()
+            .any(|change| change.name == "db" && change.kind == ChangeType::Modify),
+        "datasource body change: {:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn prisma_model_and_enum_blocks_are_represented() {
+    let unit = parse(
+        Language::Prisma,
+        "schema.prisma",
+        "model User {\n  id String @id\n}\nenum Role {\n  USER\n  ADMIN\n}\n",
+    );
+    let user = unit
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "User")
+        .unwrap();
+    assert_eq!(user.kind, sd_core::model::SymbolKind::Struct);
+    assert!(unit
+        .symbols
+        .iter()
+        .any(|symbol| symbol.name == "id" && symbol.qualified_name == "User.id"));
+    let role = unit
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "Role")
+        .unwrap();
+    assert_eq!(role.kind, sd_core::model::SymbolKind::Enum);
+    assert!(unit
+        .symbols
+        .iter()
+        .any(|symbol| symbol.name == "ADMIN" && symbol.qualified_name == "Role.ADMIN"));
+}

@@ -58,7 +58,8 @@
             "yaml",
             "toml",
             "sql",
-            "markdown"
+            "markdown",
+            "prisma"
           ],
           "description": "Language of both inline snippets."
         },

@@ -41,6 +41,7 @@ languages! {
     Toml => "toml",
     Sql => "sql",
     Markdown => "markdown",
+    Prisma => "prisma",
 }
 
 impl Language {
@@ -67,19 +68,26 @@ impl Language {
         Language::Bash,
     ];
 
-    /// Structured document formats with a non-tree-sitter extractor.
+    /// Structured document formats with a non-tree-sitter extractor (JSON, YAML,
+    /// TOML, SQL, Markdown and Prisma).
     pub const DOCUMENTS: &'static [Language] = &[
         Language::Json,
         Language::Yaml,
         Language::Toml,
         Language::Sql,
         Language::Markdown,
+        Language::Prisma,
     ];
 
     pub fn is_document(self) -> bool {
         matches!(
             self,
-            Language::Json | Language::Yaml | Language::Toml | Language::Sql | Language::Markdown
+            Language::Json
+                | Language::Yaml
+                | Language::Toml
+                | Language::Sql
+                | Language::Markdown
+                | Language::Prisma
         )
     }
 
@@ -136,6 +144,8 @@ impl Language {
             Some(Language::Sql)
         } else if path.ends_with(".md") || path.ends_with(".markdown") {
             Some(Language::Markdown)
+        } else if path.ends_with(".prisma") {
+            Some(Language::Prisma)
         } else {
             None
         }
@@ -167,6 +177,7 @@ impl std::str::FromStr for Language {
             "toml" => Ok(Language::Toml),
             "sql" => Ok(Language::Sql),
             "markdown" | "md" => Ok(Language::Markdown),
+            "prisma" => Ok(Language::Prisma),
             other => Err(format!(
                 "unsupported language `{other}` (expected typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql or markdown)"
             )),
@@ -620,6 +631,7 @@ mod tests {
             (Language::Sql, "a.sql"),
             (Language::Markdown, "a.md"),
             (Language::Markdown, "a.markdown"),
+            (Language::Prisma, "schema.prisma"),
         ];
         for (language, path) in extensions {
             assert_eq!(language.as_str().parse::<Language>().unwrap(), language);

@@ -232,6 +232,7 @@ impl EngineInfo {
                 "toml".to_string(),
                 "sql".to_string(),
                 "markdown".to_string(),
+                "prisma".to_string(),
             ],
         }
     }
@@ -702,6 +703,7 @@ pub fn file_role(path: &str) -> Option<FileRole> {
             | "yaml"
             | "yml"
             | "toml"
+            | "prisma"
             | "ini"
             | "cfg"
             | "conf"
@@ -1219,6 +1221,7 @@ mod tests {
         );
         assert_eq!(file_role("__tests__/App.tsx"), Some(FileRole::Test));
         assert_eq!(file_role("README.md"), Some(FileRole::Docs));
+        assert_eq!(file_role("prisma/schema.prisma"), Some(FileRole::Config));
         assert_eq!(file_role("docs/agents.md"), Some(FileRole::Docs));
         assert_eq!(
             file_role("db/migrate/20240101_add_users.sql"),
