@@ -269,6 +269,12 @@ change, and counts in `coverage.files_degraded` rather than disappearing. The
 document formats are not part of `LanguageAdapter::capabilities()` or
 `Language::ALL`; they are listed in `Language::DOCUMENTS`.
 
+SQL migration files: dbmate `-- migrate:up` / `-- migrate:down` markers become
+branch paths (`migrate:up`, `migrate:down`); Prisma-style `ALTER TABLE ... ADD
+CONSTRAINT` and table-level `CONSTRAINT` entries are extracted as constraints,
+not fields. `.psql` is recognized as SQL, with meta-command lines and
+`COPY ... FROM stdin` payloads ignored.
+
 The `impact` reference check applies to code changes (`stale_references` for
 renames/removals, `call_sites` for signature changes). The default `repo` mode
 is a textual `git grep` scan; `--impact indexed` builds a one-shot lexical

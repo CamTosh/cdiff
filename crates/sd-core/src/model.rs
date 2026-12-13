@@ -128,7 +128,7 @@ impl Language {
             Some(Language::Json)
         } else if path.ends_with(".yaml") || path.ends_with(".yml") {
             Some(Language::Yaml)
-        } else if path.ends_with(".sql") {
+        } else if path.ends_with(".sql") || path.ends_with(".psql") {
             Some(Language::Sql)
         } else if path.ends_with(".md") || path.ends_with(".markdown") {
             Some(Language::Markdown)

@@ -150,11 +150,28 @@ pub fn render(response: &DiffResponse) -> String {
         let _ = writeln!(out);
     }
     for change in &response.changes {
+        let branch = change
+            .new
+            .as_ref()
+            .and_then(|location| location.branch.as_deref())
+            .or_else(|| {
+                change
+                    .old
+                    .as_ref()
+                    .and_then(|location| location.branch.as_deref())
+            });
         let location = change
             .new
             .as_ref()
             .or(change.old.as_ref())
-            .map(|loc| format!("{}:{}", loc.file, loc.range.start_line))
+            .map(|loc| {
+                let base = format!("{}:{}", loc.file, loc.range.start_line);
+                if let Some(branch) = branch {
+                    format!("{base} [{branch}]")
+                } else {
+                    base
+                }
+            })
             .unwrap_or_default();
         let name = match (&change.old, &change.new) {
             (Some(old), Some(new)) if old.qualified_name != new.qualified_name => {
@@ -249,11 +266,28 @@ pub fn render(response: &DiffResponse) -> String {
         let _ = writeln!(out);
     }
     for change in &response.container_changes {
+        let branch = change
+            .new
+            .as_ref()
+            .and_then(|location| location.branch.as_deref())
+            .or_else(|| {
+                change
+                    .old
+                    .as_ref()
+                    .and_then(|location| location.branch.as_deref())
+            });
         let location = change
             .new
             .as_ref()
             .or(change.old.as_ref())
-            .map(|loc| format!("{}:{}", loc.file, loc.range.start_line))
+            .map(|loc| {
+                let base = format!("{}:{}", loc.file, loc.range.start_line);
+                if let Some(branch) = branch {
+                    format!("{base} [{branch}]")
+                } else {
+                    base
+                }
+            })
             .unwrap_or_default();
         let name = match (&change.old, &change.new) {
             (Some(old), Some(new)) if old.qualified_name != new.qualified_name => {

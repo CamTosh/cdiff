@@ -150,12 +150,13 @@ fn join_path(parent: &str, name: &str) -> String {
 }
 
 fn dedupe(mut symbols: Vec<Symbol>) -> Vec<Symbol> {
-    let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut seen: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     let mut out: Vec<Symbol> = Vec::with_capacity(symbols.len());
     for symbol in symbols.drain(..) {
         let key = (
             symbol.kind.as_str().to_string(),
             symbol.qualified_name.clone(),
+            symbol.branch.clone().unwrap_or_default(),
         );
         if let Some(idx) = seen.get(&key) {
             // Keep the widest range so hunks are not clipped.
@@ -1024,25 +1025,21 @@ fn atx_heading(line: &str) -> Option<(usize, String)> {
 // ---------------------------------------------------------------------------
 
 fn parse_sql(path: &str, source: &str) -> Vec<Symbol> {
+    let cleaned = clean_psql_script(source);
+    let source = cleaned.as_str();
+    let sections = split_migration_sections(source);
     let mut symbols = Vec::new();
-    for (statement, start_line, end_line) in split_sql_statements(source) {
-        let normalized = normalize_sql(&statement);
-        if normalized.is_empty() {
-            continue;
+    match sections {
+        Some(sections) => {
+            for section in sections {
+                let mut part = parse_sql_section(path, &section.text, section.start_line);
+                for symbol in &mut part {
+                    symbol.set_branch(section.label);
+                }
+                symbols.extend(part);
+            }
         }
-        let lower = normalized.to_ascii_lowercase();
-        if is_noop_sql(&lower) {
-            continue;
-        }
-        classify_sql(
-            &statement,
-            &normalized,
-            &lower,
-            start_line,
-            end_line,
-            path,
-            &mut symbols,
-        );
+        None => symbols = parse_sql_section(path, source, 1),
     }
     if symbols.is_empty() && !source.trim().is_empty() {
         emit(
@@ -1059,6 +1056,114 @@ fn parse_sql(path: &str, source: &str) -> Vec<Symbol> {
         );
     }
     dedupe(symbols)
+}
+
+fn parse_sql_section(path: &str, source: &str, start_line: u32) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    for (statement, relative_start, relative_end) in split_sql_statements(source) {
+        let normalized = normalize_sql(&statement);
+        if normalized.is_empty() {
+            continue;
+        }
+        let lower = normalized.to_ascii_lowercase();
+        if is_noop_sql(&lower) {
+            continue;
+        }
+        classify_sql(
+            &statement,
+            &normalized,
+            &lower,
+            relative_start,
+            relative_end,
+            path,
+            &mut symbols,
+        );
+    }
+    if start_line > 1 {
+        for symbol in &mut symbols {
+            symbol.range.start_line += start_line - 1;
+            symbol.range.end_line += start_line - 1;
+        }
+    }
+    symbols
+}
+
+struct MigrationSection {
+    label: &'static str,
+    text: String,
+    start_line: u32,
+}
+
+fn split_migration_sections(source: &str) -> Option<Vec<MigrationSection>> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut markers: Vec<(usize, &'static str)> = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        let Some(comment) = trimmed.strip_prefix("--") else {
+            continue;
+        };
+        let comment = comment.trim().to_ascii_lowercase();
+        if comment.starts_with("migrate:up") {
+            markers.push((idx, "migrate:up"));
+        } else if comment.starts_with("migrate:down") {
+            markers.push((idx, "migrate:down"));
+        }
+    }
+    if markers.is_empty() {
+        return None;
+    }
+    let mut sections = Vec::new();
+    for (index, (line_idx, label)) in markers.iter().enumerate() {
+        let start = line_idx + 1;
+        let end = markers
+            .get(index + 1)
+            .map(|(next, _)| *next)
+            .unwrap_or(lines.len());
+        if start > end || start >= lines.len() {
+            continue;
+        }
+        let text = lines[start..end].join("\n");
+        if text.trim().is_empty() {
+            continue;
+        }
+        sections.push(MigrationSection {
+            label,
+            text,
+            start_line: start as u32 + 1,
+        });
+    }
+    (!sections.is_empty()).then_some(sections)
+}
+
+/// Remove psql meta-commands and `COPY ... FROM stdin` payloads while keeping
+/// line numbers stable.
+fn clean_psql_script(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut in_copy = false;
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if in_copy {
+            if trimmed == "\\." {
+                in_copy = false;
+            }
+            out.push('\n');
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("copy ") && lower.contains("from stdin") {
+            in_copy = true;
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if trimmed.starts_with('\\') {
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 fn classify_sql(
@@ -1158,8 +1263,8 @@ fn classify_sql(
                 Some(name.clone()),
                 path,
                 line_range(action.start_line, action.end_line),
-                action.signature,
-                vec![Token::new("kind", "sql:alter", false)],
+                action.signature.clone(),
+                tokenize(&action.signature),
                 action.body_tokens,
             );
         }
@@ -1219,7 +1324,7 @@ fn emit_table(
         vec![Token::new("kind", "sql:table", false)],
         Vec::new(),
     );
-    for column in table_columns(statement, name) {
+    for column in table_columns(statement, name, start_line) {
         emit(
             out,
             SymbolKind::Field,
@@ -1228,8 +1333,22 @@ fn emit_table(
             Some(name.to_string()),
             path,
             line_range(column.start_line, column.end_line),
-            column.definition,
-            vec![Token::new("kind", "sql:column", false)],
+            column.definition.clone(),
+            tokenize(&column.definition),
+            Vec::new(),
+        );
+    }
+    for constraint in table_constraints(statement, name, start_line) {
+        emit(
+            out,
+            SymbolKind::Const,
+            constraint.name.clone(),
+            constraint.qualified.clone(),
+            Some(name.to_string()),
+            path,
+            line_range(constraint.start_line, constraint.end_line),
+            constraint.definition.clone(),
+            tokenize(&constraint.definition),
             Vec::new(),
         );
     }
@@ -1243,7 +1362,7 @@ struct SqlColumn {
     end_line: u32,
 }
 
-fn table_columns(statement: &str, table: &str) -> Vec<SqlColumn> {
+fn table_columns(statement: &str, table: &str, statement_start_line: u32) -> Vec<SqlColumn> {
     let Some((open, close)) = first_parenthesized(statement) else {
         return Vec::new();
     };
@@ -1256,7 +1375,8 @@ fn table_columns(statement: &str, table: &str) -> Vec<SqlColumn> {
             continue;
         }
         let offset = inner.find(definition).unwrap_or(0);
-        let start_line = statement[..open + 1 + offset].matches('\n').count() as u32 + 1;
+        let start_line =
+            statement_start_line + statement[..open + 1 + offset].matches('\n').count() as u32;
         let end_line = start_line + definition.matches('\n').count() as u32;
         let first = definition
             .split_whitespace()
@@ -1284,6 +1404,66 @@ fn table_columns(statement: &str, table: &str) -> Vec<SqlColumn> {
     out
 }
 
+struct SqlTableConstraint {
+    name: String,
+    qualified: String,
+    definition: String,
+    start_line: u32,
+    end_line: u32,
+}
+
+fn table_constraints(
+    statement: &str,
+    table: &str,
+    statement_start_line: u32,
+) -> Vec<SqlTableConstraint> {
+    let Some((open, close)) = first_parenthesized(statement) else {
+        return Vec::new();
+    };
+    let inner = &statement[open + 1..close];
+    let inner_lower = inner.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for part in split_top_level(inner, &inner_lower, ',') {
+        let definition = part.trim();
+        if definition.is_empty() {
+            continue;
+        }
+        let lower = definition.to_ascii_lowercase();
+        let first = lower.split_whitespace().next().unwrap_or("");
+        if !matches!(
+            first,
+            "constraint" | "primary" | "foreign" | "unique" | "check" | "exclude"
+        ) {
+            continue;
+        }
+        let name = if first == "constraint" {
+            definition
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("")
+                .trim_matches(['"', '`', '\''])
+                .to_string()
+        } else {
+            format!("{first}_key")
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let offset = inner.find(definition).unwrap_or(0);
+        let start_line =
+            statement_start_line + statement[..open + 1 + offset].matches('\n').count() as u32;
+        let end_line = start_line + definition.matches('\n').count() as u32;
+        out.push(SqlTableConstraint {
+            name: format!("constraint:{name}"),
+            qualified: format!("{table}.constraint:{name}"),
+            definition: definition.to_string(),
+            start_line,
+            end_line,
+        });
+    }
+    out
+}
+
 struct SqlAlter {
     kind: SymbolKind,
     name: String,
@@ -1292,6 +1472,40 @@ struct SqlAlter {
     body_tokens: Vec<Token>,
     start_line: u32,
     end_line: u32,
+}
+
+fn constraint_action(text: &str, lower: &str) -> Option<(String, &'static str)> {
+    let (keyword, prefix, fallback) = if lower.starts_with("add constraint") {
+        ("constraint", "constraint:", "constraint")
+    } else if lower.starts_with("drop constraint") {
+        ("constraint", "drop_constraint:", "constraint")
+    } else if lower.starts_with("add primary key") {
+        ("primary key", "constraint:", "primary_key")
+    } else if lower.starts_with("add foreign key") {
+        ("foreign key", "constraint:", "foreign_key")
+    } else if lower.starts_with("add unique") {
+        ("unique", "constraint:", "unique")
+    } else if lower.starts_with("add check") {
+        ("check", "constraint:", "check")
+    } else {
+        return None;
+    };
+    let name = if keyword == "constraint" {
+        after_keyword(text, keyword)?
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(['"', '`', '\''])
+            .to_string()
+    } else {
+        fallback.to_string()
+    };
+    let name = if name.is_empty() {
+        fallback.to_string()
+    } else {
+        name
+    };
+    Some((name, prefix))
 }
 
 fn alter_actions(statement: &str, table: &str, statement_start_line: u32) -> Vec<SqlAlter> {
@@ -1316,6 +1530,19 @@ fn alter_actions(statement: &str, table: &str, statement_start_line: u32) -> Vec
         let offset = statement.find(trimmed).unwrap_or(0);
         let start_line = statement_start_line + statement[..offset].matches('\n').count() as u32;
         let end_line = start_line + trimmed.matches('\n').count() as u32;
+        if let Some((name, prefix)) = constraint_action(trimmed, &action_lower) {
+            let name = format!("{prefix}{name}");
+            out.push(SqlAlter {
+                kind: SymbolKind::Const,
+                qualified: format!("{table}.{name}"),
+                name,
+                signature: trimmed.to_string(),
+                body_tokens: tokenize(&action_lower),
+                start_line,
+                end_line,
+            });
+            continue;
+        }
         let (kind, target, operation) = if action_lower.starts_with("add column") {
             (
                 SymbolKind::Field,
@@ -1340,19 +1567,6 @@ fn alter_actions(statement: &str, table: &str, statement_start_line: u32) -> Vec
             (SymbolKind::Const, None, None)
         };
         if let Some(target) = target {
-            if target.eq_ignore_ascii_case("constraint") || target.eq_ignore_ascii_case("primary") {
-                let name = fallback_statement_name(&action_lower);
-                out.push(SqlAlter {
-                    kind: SymbolKind::Const,
-                    name: name.clone(),
-                    qualified: format!("{table}.{name}"),
-                    signature: trimmed.to_string(),
-                    body_tokens: tokenize(&action_lower),
-                    start_line,
-                    end_line,
-                });
-                continue;
-            }
             let column = target
                 .split_whitespace()
                 .next()
@@ -1548,6 +1762,10 @@ fn split_sql_statements(source: &str) -> Vec<(String, u32, u32)> {
         }
         if ch == '\n' {
             line += 1;
+            if buffer.is_empty() {
+                idx += 1;
+                continue;
+            }
         }
         if buffer.is_empty() && !ch.is_whitespace() {
             start_line = line;

@@ -116,6 +116,7 @@ cdiff --base origin/main --format json --fail-on breaking
 
 # A docs or migration change is not "nothing"
 cdiff --format toon -- README.md migrations/001.sql
+# dbmate up/down sections are distinguished; Prisma constraints are classified.
 
 # A big function with several edits: one change, several hunks
 cdiff --old before.ts --new after.ts --language typescript

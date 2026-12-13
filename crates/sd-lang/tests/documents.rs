@@ -253,3 +253,101 @@ fn jsonc_trailing_commas_are_tolerated() {
     let unit = parse(Language::Json, "tsconfig.jsonc", source);
     assert_eq!(unit.parse_quality, ParseQuality::Ok);
 }
+
+#[test]
+fn dbmate_up_and_down_sections_are_branch_scoped() {
+    let old = "-- migrate:up\nCREATE TABLE users (\n  id serial PRIMARY KEY,\n  email text NOT NULL\n);\n\n-- migrate:down\nDROP TABLE users;\n";
+    let new = "-- migrate:up\nCREATE TABLE users (\n  id serial PRIMARY KEY,\n  email text NOT NULL,\n  created_at timestamptz\n);\nCREATE UNIQUE INDEX users_email_idx ON users (email);\n\n-- migrate:down\nDROP INDEX users_email_idx;\nALTER TABLE users DROP COLUMN created_at;\nDROP TABLE users;\n";
+    let response = diff(Language::Sql, old, new, "20240101_add_users.sql");
+    let by_name = |name: &str| {
+        response
+            .changes
+            .iter()
+            .find(|change| change.name == name)
+            .unwrap_or_else(|| panic!("missing {name}: {:?}", response.changes))
+    };
+    assert_eq!(
+        by_name("created_at")
+            .new
+            .as_ref()
+            .unwrap()
+            .branch
+            .as_deref(),
+        Some("migrate:up")
+    );
+    assert_eq!(
+        by_name("users_email_idx")
+            .new
+            .as_ref()
+            .unwrap()
+            .branch
+            .as_deref(),
+        Some("migrate:up")
+    );
+    assert_eq!(
+        by_name("drop_column:created_at")
+            .new
+            .as_ref()
+            .unwrap()
+            .branch
+            .as_deref(),
+        Some("migrate:down")
+    );
+}
+
+#[test]
+fn prisma_constraints_and_alter_table_actions_are_classified() {
+    let old = "-- CreateTable\nCREATE TABLE \"User\" (\n    \"id\" TEXT NOT NULL,\n    CONSTRAINT \"User_pkey\" PRIMARY KEY (\"id\")\n);\n";
+    let new = "-- CreateTable\nCREATE TABLE \"User\" (\n    \"id\" TEXT NOT NULL,\n    \"email\" TEXT NOT NULL,\n    CONSTRAINT \"User_pkey\" PRIMARY KEY (\"id\", \"email\")\n);\n\n-- AddForeignKey\nALTER TABLE \"Post\" ADD CONSTRAINT \"Post_authorId_fkey\" FOREIGN KEY (\"authorId\") REFERENCES \"User\"(\"id\") ON DELETE RESTRICT ON UPDATE CASCADE;\n";
+    let response = diff(Language::Sql, old, new, "20240101_init.sql");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(
+        names.contains(&(ChangeType::Modify, "constraint:User_pkey")),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&(ChangeType::Add, "constraint:Post_authorId_fkey")),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|(_, name)| *name == "CONSTRAINT"),
+        "the generic ALTER TABLE ADD branch must not create a field named CONSTRAINT: {names:?}"
+    );
+    let fk = response
+        .changes
+        .iter()
+        .find(|change| change.name == "constraint:Post_authorId_fkey")
+        .unwrap();
+    assert_eq!(fk.new.as_ref().unwrap().range.start_line, 9);
+}
+
+#[test]
+fn psql_meta_commands_and_copy_payloads_are_ignored() {
+    assert_eq!(
+        Language::from_extension("migration.psql"),
+        Some(Language::Sql)
+    );
+    let old = "\\set ON_ERROR_STOP on\nBEGIN;\nCREATE TABLE users (id serial PRIMARY KEY, email text);\nCOPY users (email) FROM stdin;\na@example.com\n\\.\n\\dt\nCOMMIT;\n";
+    let new = "\\set ON_ERROR_STOP on\nBEGIN;\nCREATE TABLE users (id serial PRIMARY KEY, email text, created_at timestamptz);\nCOPY users (email) FROM stdin;\nb@example.com\n\\.\n\\dt\nCOMMIT;\n";
+    let response = diff(Language::Sql, old, new, "seed.psql");
+    assert_eq!(
+        response
+            .changes
+            .iter()
+            .map(|change| change.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["created_at"]
+    );
+    assert!(
+        !response
+            .changes
+            .iter()
+            .any(|change| change.name.contains("@example")),
+        "{:?}",
+        response.changes
+    );
+}

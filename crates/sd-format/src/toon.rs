@@ -290,21 +290,33 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             });
         }
 
-        if let Some(branch) = change
+        let branch_attr = change
             .attributes
             .get("branch")
-            .and_then(|value| value.as_object())
-        {
+            .and_then(|value| value.as_object());
+        let before = branch_attr
+            .and_then(|branch| branch.get("before"))
+            .and_then(|value| value.as_str())
+            .or_else(|| {
+                change
+                    .old
+                    .as_ref()
+                    .and_then(|location| location.branch.as_deref())
+            });
+        let after = branch_attr
+            .and_then(|branch| branch.get("after"))
+            .and_then(|value| value.as_str())
+            .or_else(|| {
+                change
+                    .new
+                    .as_ref()
+                    .and_then(|location| location.branch.as_deref())
+            });
+        if before.is_some() || after.is_some() {
             branches.push(BranchRow {
                 n,
-                before: branch
-                    .get("before")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("unconditional"),
-                after: branch
-                    .get("after")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("unconditional"),
+                before: before.unwrap_or(""),
+                after: after.unwrap_or(""),
             });
         }
         if let Some(signature) = change
