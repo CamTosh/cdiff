@@ -123,10 +123,8 @@ fn table_header(line: &str) -> Option<(bool, &str)> {
     let line = line.trim();
     let (array, inner, close) = if let Some(rest) = line.strip_prefix("[[") {
         (true, rest, "]]")
-    } else if let Some(rest) = line.strip_prefix('[') {
-        (false, rest, "]")
     } else {
-        return None;
+        (false, line.strip_prefix('[')?, "]")
     };
     let mut quote: Option<char> = None;
     let mut escaped = false;
