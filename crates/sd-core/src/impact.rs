@@ -1,10 +1,12 @@
-//! Textual impact checks for renames, removals and signature changes.
+//! Lexical impact checks for renames, removals and signature changes.
 //!
-//! This is deliberately a text scan, not a type-checked reference graph. It
-//! answers the two questions agents actually ask before claiming a refactor is
-//! done — "does the old name still appear?" and "where are the call sites?" —
-//! across the whole compared tree. The contract says `method: "text_scan"` so
-//! callers can price that uncertainty correctly.
+//! This is deliberately a scan, not a type-checked reference graph. It answers
+//! the two questions agents actually ask before claiming a refactor is done —
+//! "does the old name still appear?" and "where are the call sites?" — across
+//! the whole compared tree. The default indexed mode reports `method: "index"`
+//! and classifies sites as code, comment, string or doc; `method: "text_scan"`
+//! is the plain `--impact repo` fallback. Callers can price that uncertainty
+//! correctly.
 
 use crate::model::Language;
 use crate::schema::{
@@ -167,7 +169,9 @@ fn attach_impact_with_method(
             references += 1;
             match hit.kind {
                 ReferenceKind::Code => code_references += 1,
-                ReferenceKind::Comment | ReferenceKind::String => text_references += 1,
+                ReferenceKind::Comment | ReferenceKind::String | ReferenceKind::Doc => {
+                    text_references += 1;
+                }
             }
             if sites.len() < max_sites {
                 sites.push(ImpactSite {
@@ -187,7 +191,7 @@ fn attach_impact_with_method(
         let mut impact_note = note.clone();
         if impact_note.is_none() {
             impact_note = Some(if indexed {
-                "lexical whole-repo index; code references exclude comments and strings, text references are reported separately".to_string()
+                "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references".to_string()
             } else {
                 match kind {
                     ImpactKind::StaleReferences => {
@@ -244,7 +248,7 @@ fn is_declaration_line(declaration: Option<&Location>, hit: &ReferenceHit) -> bo
     declaration.file == hit.file && hit.line == declaration.range.start_line
 }
 
-fn excerpt(text: &str) -> String {
+pub fn excerpt(text: &str) -> String {
     let trimmed = text.trim();
     let mut chars = trimmed.chars();
     let clipped: String = chars.by_ref().take(MAX_EXCERPT_CHARS).collect();

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use sd_core::model::Language;
 use sd_core::schema::{Detail, DiffRequest, ImpactMode, Options, RequestSource};
 use sd_engine::{Engine, EngineError};
-use sd_format::{render, Format};
+use sd_format::{render, render_refs, Format};
 use serde_json::{json, Value};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -127,7 +127,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "indexed", "description": "Reference check scope. indexed (default) classifies code vs comment/string/doc references; repo is a plain textual scan."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -152,7 +152,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "indexed", "description": "Reference check scope. indexed (default) classifies code vs comment/string/doc references; repo is a plain textual scan."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -176,12 +176,26 @@ fn tools() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "references",
+            "description": "Find references to a symbol in the working tree before editing it. Uses the same one-shot lexical index as indexed impact: sites are classified code, comment, string or doc. Returns TOON by default.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Symbol to look up, for example getUser or User.fetch."},
+                    "repo": {"type": "string", "description": "Repository path (default .)."},
+                    "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
+                    "sites": {"type": "integer", "minimum": 0, "default": 20, "description": "Maximum reported sites; 0 means unlimited."}
+                },
+                "required": ["symbol"]
+            }
+        }),
+        json!({
             "name": "diff_files",
             "description": "Semantic changes between two source strings. Returns TOON by default.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "language": {"type": "string", "enum": ["typescript", "javascript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift", "ruby", "bash", "json", "yaml", "sql", "markdown"]},
+                    "language": {"type": "string", "enum": ["typescript", "javascript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift", "ruby", "bash", "json", "yaml", "toml", "sql", "markdown"]},
                     "old": {"type": "string"},
                     "new": {"type": "string"},
                     "old_path": {"type": "string", "description": "Path of the old side used in locations, for example `src/api.ts`."},
@@ -194,7 +208,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "indexed", "description": "Reference check scope. indexed (default) classifies code vs comment/string/doc references; repo is a plain textual scan."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -214,6 +228,10 @@ fn call_tool(params: &Value) -> Result<Value, String> {
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
+
+    if name == "references" {
+        return call_references(&arguments);
+    }
 
     let (request, format) = build_request(name, &arguments).map_err(|error| {
         format!(
@@ -249,6 +267,49 @@ fn call_tool(params: &Value) -> Result<Value, String> {
             "isError": true
         })),
     }
+}
+
+fn call_references(arguments: &Value) -> Result<Value, String> {
+    let symbol = required_string(arguments, "symbol").map_err(tool_error)?;
+    let repo = arguments.get("repo").and_then(|value| value.as_str());
+    let sites = arguments
+        .get("sites")
+        .and_then(|value| value.as_u64())
+        .map(|value| value as usize)
+        .unwrap_or(20);
+    let format = Format::parse(
+        arguments
+            .get("format")
+            .and_then(|value| value.as_str())
+            .unwrap_or("toon"),
+    )
+    .map_err(|message| message.to_string())?;
+    match Engine::refs(&symbol, repo, sites) {
+        Ok(response) => {
+            let text = render_refs(&response, format, false)
+                .map_err(|error| format!("failed to render output: {error:#}"))?;
+            Ok(json!({
+                "content": [{"type": "text", "text": text}],
+                "isError": false
+            }))
+        }
+        Err(error) => Ok(json!({
+            "content": [{"type": "text", "text": tool_error(error)}],
+            "isError": true
+        })),
+    }
+}
+
+fn tool_error(error: EngineError) -> String {
+    format!(
+        "{}: {}{}",
+        error.code(),
+        error,
+        error
+            .hint()
+            .map(|hint| format!("\nhint: {hint}"))
+            .unwrap_or_default()
+    )
 }
 
 fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format), EngineError> {
@@ -398,7 +459,7 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
                 Language::from_str(&required_string(arguments, "language")?).map_err(|_| {
                     EngineError::invalid(
                         "unsupported language",
-                        "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby or bash.",
+                        "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql or markdown.",
                     )
                 })?;
             RequestSource::Inline {

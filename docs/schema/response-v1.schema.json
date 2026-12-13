@@ -50,6 +50,7 @@
         "bash",
         "json",
         "yaml",
+        "toml",
         "sql",
         "markdown",
         "mixed",
@@ -161,7 +162,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Non-tree-sitter document extractors (json, yaml, sql, markdown)."
+          "description": "Non-tree-sitter document extractors (json, yaml, toml, sql, markdown)."
         }
       }
     },
@@ -358,6 +359,16 @@
           "type": "object",
           "additionalProperties": true,
           "description": "Type-specific details. Known keys include breaking, public, renamed_from, origin, aspects and moved_children."
+        },
+        "role": {
+          "enum": [
+            "source",
+            "test",
+            "docs",
+            "migration",
+            "config"
+          ],
+          "description": "Path-based purpose of the file this container lives in. Absent for unrecognized files."
         }
       }
     },
@@ -472,6 +483,16 @@
           "type": "integer",
           "minimum": 0,
           "description": "Present on manifest entries."
+        },
+        "role": {
+          "enum": [
+            "source",
+            "test",
+            "docs",
+            "migration",
+            "config"
+          ],
+          "description": "Path-based purpose of the file. Absent for unrecognized files."
         }
       }
     },
@@ -803,9 +824,10 @@
           "enum": [
             "code",
             "comment",
-            "string"
+            "string",
+            "doc"
           ],
-          "description": "Lexical classification; text_scan hits are code."
+          "description": "Lexical classification. text_scan hits are code; index reports code, comment, string and doc (prose/document formats)."
         }
       }
     },
@@ -842,7 +864,7 @@
             "text_scan",
             "index"
           ],
-          "description": "text_scan includes comments/strings; index classifies them."
+          "description": "index (default) classifies code, comment, string and doc; text_scan (--impact repo) includes comments/strings/docs."
         },
         "scope": {
           "type": "string",

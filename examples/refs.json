@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.2",
+  "symbol": "User.fetch",
+  "pattern": "fetch",
+  "method": "index",
+  "scope": "repo:worktree",
+  "status": "references_found",
+  "references": 2,
+  "code_references": 1,
+  "text_references": 1,
+  "sites": [
+    {
+      "file": "src/api.ts",
+      "line": 12,
+      "column": 7,
+      "excerpt": "fetch(id);",
+      "kind": "code"
+    },
+    {
+      "file": "README.md",
+      "line": 4,
+      "column": 6,
+      "excerpt": "Uses fetch.",
+      "kind": "doc"
+    }
+  ],
+  "truncated": false,
+  "files_scanned": 2,
+  "files_total": 40,
+  "note": "lexical whole-repo index; matches the identifier name, classified as code, comment, string or doc; not a type-checked call graph"
+}

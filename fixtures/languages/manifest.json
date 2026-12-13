@@ -671,5 +671,40 @@
         "name": "idx_users_created"
       }
     ]
+  },
+  {
+    "language": "toml",
+    "case": "service",
+    "old": "toml/service/old.toml",
+    "new": "toml/service/new.toml",
+    "expected": [
+      {
+        "type": "modify",
+        "name": "host"
+      },
+      {
+        "type": "add",
+        "name": "timeout"
+      },
+      {
+        "type": "modify",
+        "name": "pool"
+      },
+      {
+        "type": "modify",
+        "name": "level"
+      },
+      {
+        "type": "remove",
+        "name": "format"
+      }
+    ]
+  },
+  {
+    "language": "toml",
+    "case": "format",
+    "old": "toml/format/old.toml",
+    "new": "toml/format/new.toml",
+    "expected": []
   }
 ]

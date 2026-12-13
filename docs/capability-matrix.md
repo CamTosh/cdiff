@@ -15,7 +15,7 @@ Legend:
 The machine-readable counterpart is `LanguageAdapter::capabilities()` in
 `sd-lang` (`Full` / `Partial` / `None` / `NotApplicable`), which is kept honest
 by `crates/sd-lang/tests/adapters.rs`. This matrix covers code languages;
-the four document formats are described in the last section.
+the five document formats are described in the last section.
 
 ## Baseline
 
@@ -206,9 +206,9 @@ The tests separate three questions:
 
 Current coverage:
 
-- workspace test suite: `cargo test --workspace` (169 tests at this revision);
+- workspace test suite: `cargo test --workspace` (238 tests at this revision);
 - 8-test × 15-language matrix (120 language-mode cases);
-- 46-case real fixture corpus across 15 code languages and 4 document formats, including field pairs and a
+- 48-case real fixture corpus across 15 code languages and 5 document formats, including field pairs and a
   formatting-only no-op pair per language;
 - per-language extraction suites: 34 C-like, 16 TS/JS/TSX, 11 Python and 7 Go
   focused tests covering constants/globals, modules/namespaces, containers,
@@ -261,6 +261,7 @@ covered by a whole-document symbol.
 |---|---|---|---|
 | JSON / JSONC | `.json` `.jsonc` | object keys with full key paths; scalar/array values; array-of-object items at the top level; comments and trailing commas are tolerated; nesting is capped at 128 levels | no per-array-element diff inside a nested array (the containing key is one unit); duplicate keys collapse; trailing non-whitespace content is `parse_degraded` |
 | YAML | `.yaml` `.yml` | mapping keys with full key paths; scalar values; block scalars; sequences (the containing key is one unit) | anchors/aliases are text; a mapping that contains only child keys is represented by those children |
+| TOML | `.toml` | tables (`[a.b]`), array tables (`[[a]]`), dotted/quoted keys, scalar/array/inline-table values, multi-line strings | inline-table members are one value; duplicate keys collapse; not a full TOML validator |
 | Markdown | `.md` `.markdown` | ATX/setext sections by heading, preamble, section body text | code blocks are not parsed individually; links/emphasis are text |
 | SQL | `.sql` | tables, columns, indexes, views, functions, types/enums, `ALTER TABLE` actions, generic DDL statements | dialect-specific procedural bodies are treated as statements; schema context is not resolved |
 
@@ -276,10 +277,11 @@ not fields. `.psql` is recognized as SQL, with meta-command lines and
 `COPY ... FROM stdin` payloads ignored.
 
 The `impact` reference check applies to code changes (`stale_references` for
-renames/removals, `call_sites` for signature changes). The default `repo` mode
-is a textual `git grep` scan; `--impact indexed` builds a one-shot lexical
-whole-repo index that classifies each site as `code`, `comment` or `string`.
-Neither is a type-checked or persistent reference graph.
+renames/removals, `call_sites` for signature changes). The default `indexed`
+mode builds a one-shot lexical whole-repo index and classifies each site as
+`code`, `comment`, `string` or `doc`; `--impact repo` is the cheaper plain
+`git grep` text scan. Neither is a type-checked or persistent reference graph.
+`cdiff refs <symbol>` exposes the same indexed lookup before a change exists.
 
 ## Dependencies and imports
 

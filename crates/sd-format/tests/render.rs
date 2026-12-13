@@ -1,5 +1,5 @@
 use sd_core::model::Language;
-use sd_core::schema::{DiffResponse, EffectiveMode, Stats};
+use sd_core::schema::{DiffResponse, EffectiveMode, FileRole, Stats};
 use sd_format::{render, Format};
 
 fn empty_response() -> DiffResponse {
@@ -65,6 +65,7 @@ fn response_with_container_change() -> DiffResponse {
         confidence_bucket: Some(sd_core::schema::ConfidenceBucket::High),
         evidence: vec!["container_renamed".to_string()],
         attributes,
+        role: Some(FileRole::Source),
     };
     DiffResponse::new(
         Language::Cpp,
@@ -159,6 +160,7 @@ fn response_with_detail() -> DiffResponse {
             truncated: false,
             note: Some("textual scan".to_string()),
         }),
+        role: Some(FileRole::Source),
     };
     let mut response = DiffResponse::new(
         Language::TypeScript,
@@ -195,6 +197,7 @@ fn json_exposes_hunks_impact_and_coverage() {
     assert!(json.contains("\"coverage\""));
     assert!(json.contains("\"files_skipped\":1"));
     assert!(json.contains("\"method\":\"text_scan\""));
+    assert!(json.contains("\"role\":\"source\""));
 }
 
 #[test]
@@ -206,7 +209,8 @@ fn toon_exposes_hunks_impact_and_coverage() {
     );
     assert!(toon.contains("hunks[1]"), "{toon}");
     assert!(toon.contains("impact[1]"), "{toon}");
-    assert!(toon.contains("stale,found,1"), "{toon}");
+    assert!(toon.contains("stale,found,text_scan,1"), "{toon}");
+    assert!(toon.contains(",source"), "{toon}");
     assert!(toon.contains("README.md:2"), "{toon}");
 }
 
@@ -220,8 +224,89 @@ fn text_exposes_hunks_and_impact_sites() {
         "{text}"
     );
     assert!(text.contains("README.md:2"), "{text}");
+    assert!(text.contains("[source]"), "{text}");
     assert!(
         text.contains("coverage seen=2 parsed=1 skipped=1"),
         "{text}"
     );
+}
+
+#[test]
+fn refs_render_in_json_toon_and_text() {
+    use sd_core::schema::{ImpactSite, ImpactStatus, ReferenceKind, RefsResponse};
+    let response = RefsResponse {
+        schema_version: "1.2".to_string(),
+        symbol: "User.fetch".to_string(),
+        pattern: "fetch".to_string(),
+        method: "index",
+        scope: "repo:worktree".to_string(),
+        status: ImpactStatus::ReferencesFound,
+        references: 3,
+        code_references: 2,
+        text_references: 1,
+        sites: vec![
+            ImpactSite {
+                file: "src/api.ts".to_string(),
+                line: 4,
+                column: 6,
+                excerpt: "fetch(id);".to_string(),
+                kind: ReferenceKind::Code,
+            },
+            ImpactSite {
+                file: "README.md".to_string(),
+                line: 2,
+                column: 6,
+                excerpt: "Uses fetch.".to_string(),
+                kind: ReferenceKind::Doc,
+            },
+        ],
+        truncated: false,
+        files_scanned: 2,
+        files_total: 9,
+        note: Some("lexical index".to_string()),
+    };
+    let json = sd_format::render_refs(&response, Format::Json, false).unwrap();
+    assert!(json.contains("\"pattern\":\"fetch\""), "{json}");
+    assert!(json.contains("\"kind\":\"doc\""), "{json}");
+    let toon = sd_format::render_refs(&response, Format::Toon, false).unwrap();
+    assert!(toon.contains("symbol: User.fetch"), "{toon}");
+    assert!(toon.contains("sites[2]"), "{toon}");
+    assert!(toon.contains("README.md,2,6,doc"), "{toon}");
+    let text = sd_format::render_refs(&response, Format::Text, false).unwrap();
+    assert!(text.contains("3 references (code 2, text 1)"), "{text}");
+    assert!(text.contains("README.md:2:6"), "{text}");
+}
+
+#[test]
+fn file_roles_render_in_file_rows() {
+    use sd_core::schema::{FileChange, FileChangeType, FileRole};
+    let change = FileChange {
+        kind: FileChangeType::Modify,
+        old_path: None,
+        new_path: Some("tests/api.test.ts".to_string()),
+        confidence: 1.0,
+        attributes: Default::default(),
+        insertions: Some(2),
+        deletions: Some(1),
+        role: Some(FileRole::Test),
+    };
+    let response = DiffResponse::new(
+        Language::TypeScript,
+        EffectiveMode::Fast,
+        Vec::new(),
+        Vec::new(),
+        vec![change],
+        Vec::new(),
+        Stats {
+            file_changes: 1,
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    let json = render(&response, Format::Json, false).unwrap();
+    assert!(json.contains("\"role\":\"test\""), "{json}");
+    let toon = render(&response, Format::Toon, false).unwrap();
+    assert!(toon.contains(",test"), "{toon}");
+    let text = render(&response, Format::Text, false).unwrap();
+    assert!(text.contains("[test]"), "{text}");
 }

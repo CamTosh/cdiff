@@ -7,6 +7,10 @@
 - **Bounded**: `--stat` is a parse-free manifest. Semantic responses page with
   `--limit` / `--offset`, cap snippets with `--snippet-lines` / `--max-hunks`,
   and cap reference sites with `--impact-sites`. Every truncation is reported.
+  The default reference check is `--impact indexed` (whole tree, code vs
+  comment/string/doc) for every output format and every surface; `--format`
+  never changes reference semantics. Use `--impact repo` only when a plain
+  textual scan is enough.
 - **Honest**: every response accounts for parsed and unparsed changed files,
   including untracked files in a worktree comparison. A no-change result is
   always qualified by parsed/unparsed counts; read `coverage` and `detail`
@@ -59,10 +63,12 @@ MCP client):
 
 A copy is in [`examples/mcp-config.json`](../examples/mcp-config.json).
 
-The server exposes `diff_worktree`, `diff_range`, `diff_manifest` and
-`diff_files`. `diff_manifest` is the cheap first call; the others default to
-TOON and accept `detail`, `impact`, `limit`, `offset`, `snippets` and
-`public_only`.
+The server exposes `diff_worktree`, `diff_range`, `diff_manifest`, `diff_files`
+and `references`. `diff_manifest` is the cheap first call; `references` answers
+"who uses this symbol?" before editing. The diff tools default to TOON and
+accept `detail`, `impact`, `limit`, `offset`, `snippets` and `public_only`;
+`references` accepts `symbol`, `repo`, `sites` and `format`. Its JSON payload is
+[refs-v1.schema.json](schema/refs-v1.schema.json); it is not a `DiffResponse`.
 
 ### 2. Agent instructions
 
@@ -72,18 +78,25 @@ instructions) so the tool is the obvious choice before `git diff`:
 ```markdown
 ## Diffing
 
+- Before editing a symbol: `cdiff refs <symbol> --format toon`. Sites are
+  classified `code`, `comment`, `string` or `doc`; it is a name scan, not a
+  type-checked call graph.
+- Before editing in a dirty worktree: `BASE=$(cdiff --baseline)`. It writes a
+  tree object without touching refs or the index; later `cdiff --baseline
+  "$BASE"` shows only your edits, untracked files included.
 - Before summarizing or reviewing a change: `cdiff --stat --format toon`.
   It lists changed files without parsing.
 - For the semantic view: `cdiff --format toon --limit 40`.
   Read `coverage`: `files_skipped > 0` means the negative is not complete.
 - After a rename: check each change's `impact`. `status: references_found`
-  means stale text remains; open the listed sites.
+  means stale text remains; open the listed sites. Impact is indexed by
+  default; `method: "text_scan"` means you asked for `--impact repo`.
 - After a signature change: `impact.kind: call_sites` lists the call sites to
-  re-check. It is a textual scan, not a type check.
+  re-check. It is a lexical scan, not a type check.
 - Use `--scope <dir>` when only part of the tree matters; read
   `coverage.excluded` (the paths) and `coverage.excluded_files` (the count).
-- Use `--impact indexed` when a rename may remain in comments/strings: it
-  reports `code_references` and `text_references` separately.
+- Reference sites are classified `code`, `comment`, `string` and `doc`; read
+  `code_references` and `text_references` separately.
 - Use `--fail-on breaking` in CI to fail on breaking public changes.
 ```
 
@@ -102,8 +115,15 @@ cdiff --stat --format toon
 # Semantic changes, bounded for a prompt
 cdiff --format toon --limit 40
 
-# Review a PR: merge base against HEAD, changed snippets, repo-wide references
-cdiff --base origin/main --format toon --impact repo
+# Review a PR: merge base against HEAD, changed snippets, indexed references
+cdiff --base origin/main --format toon
+
+# Before editing: who uses this symbol?
+cdiff refs getUser --format toon
+
+# In a dirty worktree: record a baseline, then diff only your edits
+BASE=$(cdiff --baseline)
+cdiff --baseline "$BASE" --format toon
 
 # I renamed a symbol: did I update every call site?
 cdiff --format json | jq '.changes[] | {name, impact}'
@@ -129,18 +149,20 @@ cdiff --old before.ts --new after.ts --language typescript
 | `detail` | `manifest`, `summary` or `full`. A manifest did not parse anything. |
 | `changes[]` | Symbol-level add/remove/rename/move/modify. |
 | `changes[].hunks[]` | Changed line ranges plus capped `removed`/`added` lines. Sub-function granularity. |
-| `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references`, `code_references`, `text_references` and capped `sites`. `method` is `text_scan` (default) or `index` (`--impact indexed`); indexed sites are classified `code`, `comment` or `string`. |
+| `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references`, `code_references`, `text_references` and capped `sites`. `method` is `index` (default) or `text_scan` (`--impact repo`); indexed sites are classified `code`, `comment`, `string` or `doc`. |
+| `changes[].role`, `file_changes[].role` | `source`, `test`, `docs`, `migration` or `config` (path heuristic), so a docs-only or migration-only change is explicit. |
 | `coverage` | `files_seen`, `files_parsed`, `files_skipped`, `files_degraded`, bounded `skipped[]` with reasons, the applied `scope`, `excluded_files` plus a bounded `excluded[]` path list, `manifest_only`, and the impact search scope. |
 | `pagination` | Present when `changes`, `container_changes` or `file_changes` rows were paged: per-collection `total`, `returned`, `has_more`, `next_offset`. `pagination.files` counts `file_changes` rows, not every changed file; `coverage.files_seen` is the full changed-file count. |
 | `stats` | Files parsed/skipped, insertions/deletions, per-phase timings. |
 | `risk` | Evidence list. `unparsed_changed_files` and `path_scope_excluded_files` mean the negative is incomplete. |
 
-Document formats have their own extractors: JSON/YAML keys and values,
+Document formats have their own extractors: JSON/YAML/TOML keys and values,
 Markdown sections, SQL tables/columns/indexes/statements. They are heuristic,
 not full parsers; malformed JSON (including trailing non-whitespace content or
 more than 128 nesting levels) is reported as `parse_degraded` and still
 produces a whole-document change. JSONC comments and trailing commas are
-tolerated.
+tolerated; TOML supports tables, array tables, dotted/quoted keys and
+multi-line values.
 
 ## Exit codes
 
@@ -160,11 +182,16 @@ tolerated.
 2. `detail: manifest` means no semantic claim was made. Worktree manifests
    include untracked files; `--staged` does not, because untracked files are
    not in the index.
-3. `impact.method: text_scan` includes comments, strings and docs; `index`
-   classifies them separately. `no_references_found` is a search result, not a
-   proof. Impact is attached to code-symbol changes only; container changes and
-   document-format keys/sections are not reference-checked.
-4. `hunks[].truncated` and `hunks_truncated` mean output was capped, not that
+3. `impact.method: index` (the default) classifies sites as `code`, `comment`,
+   `string` or `doc`; `text_scan` includes all of them. `no_references_found`
+   is a search result, not a proof. Impact is attached to code-symbol changes
+   only; container changes and document-format keys/sections are not
+   reference-checked, though docs can appear as `doc` text sites.
+   `cdiff refs <symbol>` uses the same index.
+4. `cdiff --baseline` writes a tree object only: no ref, no index update, no
+   checkout. `--baseline <tree>` diffs tree-to-tree so untracked files are
+   included; `git stash create` is a tracked-only manual alternative.
+5. `hunks[].truncated` and `hunks_truncated` mean output was capped, not that
    the change is smaller than it is.
-5. `stats.files_changed = coverage.files_seen`; `stats.files_parsed` is the
+6. `stats.files_changed = coverage.files_seen`; `stats.files_parsed` is the
    number that actually contributed semantics.

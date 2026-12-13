@@ -1,8 +1,9 @@
+mod refs;
 mod text;
 mod toon;
 
 use anyhow::Result;
-use sd_core::schema::DiffResponse;
+use sd_core::schema::{DiffResponse, RefsResponse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -43,6 +44,24 @@ pub fn render(response: &DiffResponse, format: Format, pretty: bool) -> Result<S
         }
         Format::Toon => toon::render(response),
         Format::Text => Ok(text::render(response)),
+    }
+}
+
+/// Render a pre-edit reference lookup (`cdiff refs <symbol>`).
+///
+/// This is a separate payload from a diff, so it has its own compact JSON/TOON
+/// shape rather than being forced into `DiffResponse`.
+pub fn render_refs(response: &RefsResponse, format: Format, pretty: bool) -> Result<String> {
+    match format {
+        Format::Json => {
+            if pretty {
+                Ok(serde_json::to_string_pretty(response)?)
+            } else {
+                Ok(serde_json::to_string(response)?)
+            }
+        }
+        Format::Toon => refs::render_toon(response),
+        Format::Text => Ok(refs::render_text(response)),
     }
 }
 

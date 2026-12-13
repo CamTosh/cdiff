@@ -12,7 +12,7 @@ use sd_core::schema::{
     Detail, DiffRequest, EngineInfo, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
 };
 use sd_engine::{Engine, EngineError};
-use sd_format::{render, Format};
+use sd_format::{render, render_refs, Format};
 use serde::Deserialize;
 use serde_json::json;
 use tower_http::compression::CompressionLayer;
@@ -35,6 +35,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/health", get(health))
         .route("/v1/version", get(version))
         .route("/v1/diff", get(get_diff).post(post_diff))
+        .route("/v1/refs", get(get_refs))
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .layer(CompressionLayer::new());
 
@@ -108,6 +109,54 @@ async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Res
         options,
     };
     execute(request, format, query.pretty.unwrap_or(false)).await
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct RefsQuery {
+    repo: Option<String>,
+    symbol: Option<String>,
+    format: Option<String>,
+    pretty: Option<bool>,
+    sites: Option<usize>,
+}
+
+async fn get_refs(query: Result<Query<RefsQuery>, QueryRejection>) -> Result<Response, ApiError> {
+    let Query(query) = query.map_err(|error| {
+        ApiError(EngineError::invalid(
+            error.body_text(),
+            "Use query parameters such as symbol, repo, format, pretty and sites.",
+        ))
+    })?;
+    let symbol = query.symbol.clone().ok_or_else(|| {
+        ApiError(EngineError::invalid(
+            "missing required query parameter `symbol`",
+            "Try GET /v1/refs?symbol=getUser&repo=.",
+        ))
+    })?;
+    let format = parse_format(query.format.as_deref())?;
+    let repo = query.repo.clone();
+    let sites = query.sites.unwrap_or(20);
+    let response =
+        tokio::task::spawn_blocking(move || Engine::refs(&symbol, repo.as_deref(), sites))
+            .await
+            .map_err(|error| {
+                ApiError(EngineError::internal(format!(
+                    "reference worker panicked: {error}"
+                )))
+            })?
+            .map_err(ApiError)?;
+    let body = render_refs(&response, format, query.pretty.unwrap_or(false)).map_err(|error| {
+        ApiError(EngineError::internal(format!(
+            "failed to render output: {error:#}"
+        )))
+    })?;
+    Ok((
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, format.content_type())],
+        body,
+    )
+        .into_response())
 }
 
 async fn post_diff(

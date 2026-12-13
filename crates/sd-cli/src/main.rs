@@ -10,7 +10,7 @@ use sd_core::schema::{
     Detail, DiffRequest, DiffResponse, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
 };
 use sd_engine::{Engine, EngineError, GitSpec};
-use sd_format::{render, Format};
+use sd_format::{render, render_refs, Format};
 
 const AFTER_HELP: &str = "\
 Examples:
@@ -25,6 +25,9 @@ Examples:
   cdiff --format text                    human-readable output
   cdiff --format json --pretty           pretty JSON
   cdiff --impact off --no-snippets       smallest semantic response
+  cdiff --baseline                       record a worktree baseline tree id
+  cdiff --baseline <tree>                diff only the edits after a baseline
+  cdiff refs getUser                     who uses a symbol before editing it
 
 Exit codes:
   0  success
@@ -36,14 +39,16 @@ Exit codes:
 
 Output is stdout-only, never interactive and never paged. Semantic output is
 bounded by --limit (default 100), --snippet-lines and --max-hunks; every
-truncation is reported in the response.";
+truncation is reported in the response. The default reference check is
+--impact indexed (whole tree, code vs comment/string/doc); --impact repo is the
+cheaper plain textual scan.";
 
 #[derive(Parser, Debug)]
 #[command(
     name = "cdiff",
     version,
     about = "Semantic code diff",
-    long_about = "Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, Markdown and SQL.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch, with changed-line snippets and reference checks.",
+    long_about = "Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, TOML, Markdown and SQL.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch, with changed-line snippets and reference checks.",
     after_help = AFTER_HELP,
     args_conflicts_with_subcommands = true
 )]
@@ -59,6 +64,8 @@ struct Cli {
 enum Command {
     /// Compare two files, or two revisions of a git repository.
     Diff(DiffArgs),
+    /// Find references to a symbol before editing it (whole-repo lexical index).
+    Refs(RefsArgs),
     /// Internal JSON request/response protocol used by the HTTP API.
     Rpc(RpcArgs),
     /// Print engine and grammar versions.
@@ -83,7 +90,7 @@ struct DiffArgs {
     #[arg(long)]
     new: Option<PathBuf>,
 
-    /// Language: typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql, markdown.
+    /// Language: typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql, markdown.
     #[arg(long)]
     language: Option<String>,
 
@@ -152,9 +159,10 @@ struct DiffArgs {
     #[arg(long, default_value_t = 2 * 1024 * 1024)]
     max_file_bytes: usize,
 
-    /// Reference check scope: repo (whole compared tree, textual), indexed
-    /// (whole tree, code vs comment/string), changed, or off.
-    #[arg(long, value_enum, default_value_t = ImpactArg::Repo)]
+    /// Reference check scope: indexed (default; whole tree, code vs
+    /// comment/string/doc), repo (whole tree, plain textual scan), changed, or
+    /// off.
+    #[arg(long, value_enum, default_value_t = ImpactArg::Indexed)]
     impact: ImpactArg,
 
     /// Maximum reference sites reported per change.
@@ -176,6 +184,36 @@ struct DiffArgs {
     /// Exit 1 when the condition matches (after printing the response).
     #[arg(long, value_enum)]
     fail_on: Option<FailOn>,
+
+    /// Record a baseline tree object, or compare against one. With no value,
+    /// prints a tree id for the current working tree without touching refs or
+    /// the index. With a tree id, diffs that baseline against the current
+    /// working tree (including untracked files).
+    #[arg(long, value_name = "TREE", num_args = 0..=1)]
+    baseline: Option<Option<String>>,
+}
+
+#[derive(Args, Debug)]
+struct RefsArgs {
+    /// Symbol to look up, for example `getUser` or `User.fetch`.
+    #[arg(value_name = "SYMBOL")]
+    symbol: String,
+
+    /// Repository path. Defaults to the current directory.
+    #[arg(long)]
+    repo: Option<PathBuf>,
+
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
+    format: OutputFormat,
+
+    /// Pretty-print JSON.
+    #[arg(long)]
+    pretty: bool,
+
+    /// Maximum reference sites reported (0 = unlimited).
+    #[arg(long, default_value_t = 20)]
+    sites: usize,
 }
 
 #[derive(Args, Debug)]
@@ -212,8 +250,9 @@ enum ImpactArg {
     Off,
     Changed,
     /// Whole-repo lexical index: discovers candidates with git grep, then
-    /// classifies code vs comment/string occurrences.
+    /// classifies code vs comment/string/doc occurrences.
     Indexed,
+    /// Whole-repo plain textual scan (method text_scan).
     Repo,
 }
 
@@ -314,6 +353,7 @@ fn run() -> Result<(), CliError> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Diff(args)) => run_diff(args),
+        Some(Command::Refs(args)) => run_refs(args),
         Some(Command::Rpc(args)) => run_rpc(args),
         Some(Command::Version(args)) => run_version(args),
         None => run_diff(cli.diff),
@@ -321,10 +361,108 @@ fn run() -> Result<(), CliError> {
 }
 
 fn run_diff(args: DiffArgs) -> Result<(), CliError> {
-    let options = build_options(&args);
+    if args.baseline.is_some() {
+        return run_baseline(args);
+    }
     let fail_on = args.fail_on;
-    let request = build_request(&args, options)?;
+    let request = build_request(&args, build_options(&args))?;
     let response = Engine::execute(request).map_err(CliError::from_engine)?;
+    finish_response(response, fail_on, args.format, args.pretty)
+}
+
+/// Record a worktree baseline, or diff a recorded baseline against the current
+/// working tree.
+///
+/// A baseline is a tree object, not a ref and not an index update. With a
+/// value, the current working tree is snapshotted as a second tree and diffed
+/// against the first, so untracked files are compared like tracked ones.
+fn run_baseline(args: DiffArgs) -> Result<(), CliError> {
+    let repo = args
+        .repo
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let from = args
+        .baseline
+        .as_ref()
+        .and_then(|value| value.as_ref())
+        .cloned();
+
+    let Some(from) = from else {
+        reject_baseline_conflicts(&args, false)?;
+        let tree = Engine::snapshot_worktree(Some(&repo)).map_err(CliError::from_engine)?;
+        return write_stdout(&tree);
+    };
+    if from.trim().is_empty() {
+        return Err(CliError::new("--baseline requires a non-empty tree id")
+            .with_hint("Omit the value to record a baseline, or pass a tree id."));
+    }
+    reject_baseline_conflicts(&args, true)?;
+
+    let to = Engine::snapshot_worktree(Some(&repo)).map_err(CliError::from_engine)?;
+    let mut paths = args.paths.clone();
+    paths.extend(args.scope.iter().cloned());
+    let request = DiffRequest {
+        source: RequestSource::Git {
+            repo,
+            from: Some(from),
+            to: Some(to),
+            revspec: None,
+            staged: false,
+            base: None,
+            merge_base: false,
+            paths,
+        },
+        options: build_options(&args),
+    };
+    let response = Engine::execute(request).map_err(CliError::from_engine)?;
+    finish_response(response, args.fail_on, args.format, args.pretty)
+}
+
+fn reject_baseline_conflicts(args: &DiffArgs, comparing: bool) -> Result<(), CliError> {
+    if args.old.is_some() || args.new.is_some() {
+        return Err(
+            CliError::new("--baseline cannot be combined with --old/--new")
+                .with_hint("Use either a git baseline or file mode."),
+        );
+    }
+    if args.staged
+        || args.from.is_some()
+        || args.to.is_some()
+        || !args.revspec.is_empty()
+        || args.base.is_some()
+        || args.merge_base
+    {
+        return Err(CliError::new(
+            "--baseline selects its own range and cannot be combined with a revision, --from/--to, --base, --merge-base or --staged",
+        )
+        .with_hint("Run `cdiff --baseline` to record one, then `cdiff --baseline <tree>`."));
+    }
+    if !comparing && (!args.paths.is_empty() || !args.scope.is_empty()) {
+        return Err(CliError::new(
+            "--baseline without a value only records a tree; it does not diff",
+        )
+        .with_hint("Pass the recorded tree id to diff it: `cdiff --baseline <tree> -- <path>`."));
+    }
+    Ok(())
+}
+
+fn run_refs(args: RefsArgs) -> Result<(), CliError> {
+    let repo = args.repo.as_ref().map(|path| path.display().to_string());
+    let response =
+        Engine::refs(&args.symbol, repo.as_deref(), args.sites).map_err(CliError::from_engine)?;
+    let rendered = render_refs(&response, args.format.into(), args.pretty).map_err(|error| {
+        CliError::new(format!("failed to render output: {error:#}")).with_code(4)
+    })?;
+    write_stdout(&rendered)
+}
+
+fn finish_response(
+    response: DiffResponse,
+    fail_on: Option<FailOn>,
+    format: OutputFormat,
+    pretty: bool,
+) -> Result<(), CliError> {
     if matches!(fail_on, Some(FailOn::Breaking)) && response.detail == Detail::Manifest {
         return Err(
             CliError::new("--fail-on breaking cannot be used with a manifest response")
@@ -340,7 +478,7 @@ fn run_diff(args: DiffArgs) -> Result<(), CliError> {
         Some(FailOn::Breaking) => response.counts.breaking > 0,
         None => false,
     };
-    let rendered = render(&response, args.format.into(), args.pretty).map_err(|error| {
+    let rendered = render(&response, format.into(), pretty).map_err(|error| {
         CliError::new(format!("failed to render output: {error:#}")).with_code(4)
     })?;
     write_stdout(&rendered)?;
@@ -452,7 +590,7 @@ fn resolve_language(
     if let Some(explicit) = explicit {
         return Language::from_str(explicit).map_err(|_| {
             CliError::new(format!("unsupported language `{explicit}`")).with_hint(
-                "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql or markdown.",
+                "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql or markdown.",
             )
         });
     }
@@ -463,7 +601,7 @@ fn resolve_language(
     }
     Err(
         CliError::new("cannot infer the language from the file extension").with_hint(
-            "Pass --language typescript|javascript|tsx|python|go|rust|php|c|cpp|zig|java|csharp|swift|ruby|bash|json|yaml|sql|markdown.",
+            "Pass --language typescript|javascript|tsx|python|go|rust|php|c|cpp|zig|java|csharp|swift|ruby|bash|json|yaml|toml|sql|markdown.",
         ),
     )
 }

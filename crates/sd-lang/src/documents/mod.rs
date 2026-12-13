@@ -1,5 +1,5 @@
-//! Line/structure extractors for non-code formats: JSON, YAML, Markdown and
-//! SQL.
+//! Line/structure extractors for non-code formats: JSON, YAML, TOML, Markdown
+//! and SQL.
 //!
 //! These are not tree-sitter parsers. They extract stable, addressable units
 //! (object keys, document sections, SQL tables/columns/statements) so a
@@ -16,10 +16,13 @@ use sd_core::model::{
 
 use crate::common::{make_symbol, SymbolParts};
 
+mod toml;
+
 pub fn parse_document(language: Language, path: &str, source: &str) -> FileUnit {
     let (symbols, degraded, warnings) = match language {
         Language::Json => parse_json(path, source),
         Language::Yaml => (parse_yaml(path, source), false, Vec::new()),
+        Language::Toml => (toml::parse_toml(path, source), false, Vec::new()),
         Language::Sql => (parse_sql(path, source), false, Vec::new()),
         Language::Markdown => (parse_markdown(path, source), false, Vec::new()),
         _ => (Vec::new(), false, Vec::new()),

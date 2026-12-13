@@ -17,7 +17,7 @@ sd-cli/sd-http/sd-mcp ─> sd-format ─> sd-core
 | Crate | Responsibility | Must not contain |
 |---|---|---|
 | `sd-core` | Symbol model, normalization, matching, classification, request/response schema | Git access, CLI parsing, HTTP, MCP |
-| `sd-lang` | Tree-sitter adapters for TS/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash, plus document extractors for JSON, YAML, Markdown and SQL | Git access, transport |
+| `sd-lang` | Tree-sitter adapters for TS/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash, plus document extractors for JSON, YAML, TOML, Markdown and SQL | Git access, transport |
 | `sd-git` | Git connection: raw diff, `cat-file --batch`, worktree/index reads, commit metadata | Parsing, matching, output formatting |
 | `sd-engine` | Shared orchestration: resolve `DiffRequest`, parse, match, stats, commit | CLI arguments, HTTP, MCP, TOON/JSON rendering |
 | `sd-format` | JSON, TOON and text renderers | Git, parsing, matching |
@@ -73,7 +73,9 @@ stdout / HTTP body / MCP content
 | Inline files | `--old/--new` | `POST /v1/diff` body | `diff_files` |
 | Path filters / scope | `-- path`, `--scope` | repeated `path` | `paths` array |
 | Manifest (`--stat`) | `--stat` | `detail=manifest` | `diff_manifest` |
-| Reference checks | `--impact off\|changed\|repo` | `impact=...` | `impact` |
+| Reference checks | `--impact off\|changed\|indexed\|repo` (default indexed) | `impact=...` | `impact` |
+| Pre-edit references | `cdiff refs <symbol>` | `GET /v1/refs` | `references` |
+| Worktree baseline | `cdiff --baseline` | not exposed | not exposed |
 | Paging | `--limit`, `--offset` | `limit`, `offset` | `limit`, `offset` |
 | Snippets | `--snippet-lines`, `--max-hunks` | same snake_case | same snake_case |
 | JSON | default | `format=json` | `format:"json"` |

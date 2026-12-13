@@ -19,11 +19,26 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 - renames/removals now carry a `stale_references` impact and signature changes
   a `call_sites` impact. `git grep` scans the compared tree (worktree, index or
   revision) in one process; inline mode scans the supplied new source;
-- each impact reports `method: "text_scan"`, `scope`, exact `references`,
-  capped `sites`, `truncated` and a note stating that comments/strings/docs are
-  included. It never claims a type-checked reference graph;
-- `--impact off|changed|repo` (default `repo`) and `--impact-sites` bound the
-  work and the output.
+- `--impact indexed` is the default: one whole-tree scan classifies every site
+  as `code`, `comment`, `string` or `doc`, and reports `code_references` and
+  `text_references` separately. `--impact repo` is the cheaper plain textual
+  scan (`method: "text_scan"`); inline mode scans the supplied source. Neither
+  claims a type-checked reference graph;
+- `--impact off|changed|indexed|repo` and `--impact-sites` bound the work and
+  the output;
+- `cdiff refs <symbol>` exposes the same indexed lookup **before** a change,
+  with JSON/TOON/text output. It is a separate payload (`RefsResponse`), not a
+  synthetic diff; sites are classified `code`, `comment`, `string` or `doc`.
+
+### Baselines and pre-edit references
+
+- `cdiff --baseline` writes the working tree as a **tree object** (temporary
+  index, no refs, no real-index update) and prints the id. Snapshot before
+  editing and `cdiff --baseline <tree>` afterwards shows only the edits made
+  since, untracked files included because the comparison is tree-to-tree. The
+  tree is unreferenced, so a normal `git gc` may remove it eventually;
+- `git stash create` is documented as a trusted tracked-only alternative; no
+  state is stored between runs and the baselines participate in normal git GC.
 
 ### Honest coverage
 
@@ -42,9 +57,9 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 
 ### Document formats
 
-- JSON and YAML object keys/values, Markdown sections and SQL
-  tables/columns/indexes/views/functions produce semantic changes, with file
-  extension detection and `--language` support;
+- JSON and YAML object keys/values, TOML tables/array tables/keys, Markdown
+  sections and SQL tables/columns/indexes/views/functions produce semantic
+  changes, with file extension detection and `--language` support;
 - JSONC comments and trailing commas are tolerated; trailing non-whitespace
   content and nesting deeper than 128 levels are `parse_degraded` with a
   whole-document change, not a crash or an empty result.
@@ -63,10 +78,13 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
   `4`, `5`); stdout-only, no pager, no prompts;
 - JSON schema `1.2` adds `detail`, `coverage`, `pagination`, `change.hunks`,
   `change.impact`, document languages, `fileChange.modify` and manifest counts;
-  TOON view `1.2` adds `detail`, `coverage`, `page`, `hunks`, `impact` and
-  `skipped` tables;
+  TOON view `1.2` adds `detail`, `coverage`, `page`, `hunks`, `impact` (with
+  `method`), `role` columns and `skipped` tables;
+- `changes[].role` and `file_changes[].role` classify each change or path as
+  `source`, `test`, `docs`, `migration` or `config` (path heuristic, absent when
+  unknown), so a docs-only or migration commit is explicit;
 - HTTP query parameters and MCP tool arguments cover the new options; MCP adds
-  `diff_manifest`;
+  `diff_manifest` and `references`; HTTP adds `GET /v1/refs`;
 - prebuilt-binary installer (`scripts/install.sh`), MCP config example and
   `docs/agents.md` with an `AGENTS.md` snippet, recipes and trust rules.
 
@@ -86,11 +104,13 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 - **namespace moves**: a namespace/module/extension moved under a different
   parent is paired by subtree similarity and reported as a container `move`
   instead of remove + add;
-- **indexed whole-repo references** (`--impact indexed`): candidate files are
-  discovered with one `git grep`, read once, and lexically classified as
-  `code`, `comment` or `string`. Impact reports `code_references` and
+- **indexed whole-repo references** (`--impact indexed`, the default): candidate
+  files are discovered with one `git grep`, read once, and lexically classified
+  as `code`, `comment`, `string` or `doc`. Impact reports `code_references` and
   `text_references` separately with `method: "index"`; still no daemon or
   persistent index;
+- **TOML**: `.toml` is a document format now, with tables, array tables,
+  dotted/quoted keys, scalar/array/inline-table values and multi-line strings;
 - **SQL migrations**: `.psql` is recognized as SQL; psql meta-commands and
   `COPY ... FROM stdin` payloads are skipped; dbmate `-- migrate:up` /
   `-- migrate:down` sections become `migrate:up`/`migrate:down` branches, and
@@ -104,12 +124,13 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 
 ### Tests
 
-- changed-hunk/snippet-cap/pagination tests, impact-check tests, document
-  format tests, and an end-to-end throwaway-git-repository contract test covering
-  coverage, impact sites, manifest, scope accounting and paging;
+- changed-hunk/snippet-cap/pagination tests, impact-check tests, baseline and
+  pre-edit-reference tests, document-format tests, and an end-to-end
+  throwaway-git-repository contract test covering coverage, impact sites,
+  manifest, scope accounting and paging;
 - C/C++ macro/typedef/branch, Swift macro, Python alias, namespace move and
   import/dependency tests;
-- fixture corpus grows with JSON, YAML, Markdown and SQL pairs.
+- fixture corpus grows with JSON, YAML, TOML, Markdown and SQL pairs.
 
 ## 0.1.0 — 2026-12-13
 

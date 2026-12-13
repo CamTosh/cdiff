@@ -4,7 +4,7 @@
 [![crates.io](https://img.shields.io/crates/v/cdiff.svg)](https://crates.io/crates/cdiff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, Markdown and SQL — for humans and coding agents.**
+**Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, TOML, Markdown and SQL — for humans and coding agents.**
 
 `cdiff` answers a different question from `git diff`:
 
@@ -32,10 +32,10 @@ It is useful when:
 - a docs-only or migration commit must not look like “nothing changed”;
 - a tool needs a stable JSON contract instead of parsing patch text.
 
-Every response carries changed-line hunks, exact parsed/unparsed coverage and,
-where meaningful, textual or indexed reference checks. Output is bounded and paginated so a
-400-file diff cannot flood an agent's context. See
-[docs/agents.md](docs/agents.md) for the agent integration guide.
+Every semantic response carries changed-line hunks, exact parsed/unparsed
+coverage, per-file roles and, where meaningful, indexed reference checks.
+Output is bounded and paginated so a 400-file diff cannot flood an agent's
+context. See [docs/agents.md](docs/agents.md) for the agent integration guide.
 
 It is **not** a formal equivalence checker, a code executor or a replacement for
 `git diff` when applying a patch.
@@ -93,6 +93,7 @@ cargo build --release --workspace
 | Bash | `.sh` `.bash` | functions, top-level variables and readonly constants | C-like |
 | JSON / JSONC | `.json` `.jsonc` | object keys, scalar/array values, nested key paths; comments and trailing commas tolerated | document |
 | YAML | `.yaml` `.yml` | mapping keys, scalar/block/list values, nested key paths | document |
+| TOML | `.toml` | tables, array tables, dotted/quoted keys, scalar/array/inline values, multi-line strings | document |
 | Markdown | `.md` `.markdown` | sections (headings and their prose), preamble | document |
 | SQL | `.sql` `.psql` | tables, columns, constraints, indexes, views, functions/types, DDL statements, dbmate `up`/`down` sections | document |
 
@@ -101,16 +102,16 @@ signature change has the same JSON shape everywhere, and a structural change
 (namespace/impl/extension/module) is reported in a separate
 `container_changes` array.
 
-JSON, YAML, Markdown and SQL use conservative line/structure extractors rather
-than tree-sitter. They are heuristic, but they are honest: a malformed JSON file
-is reported as `parse_degraded` with a whole-document change, never as “no
-changes”.
+JSON, YAML, TOML, Markdown and SQL use conservative line/structure extractors
+rather than tree-sitter. They are heuristic, but they are honest: a malformed
+JSON file is reported as `parse_degraded` with a whole-document change, never as
+“no changes”.
 
 **Coverage is not equal maturity.** Every code language is a `LanguageAdapter`
 behind one interface; TypeScript/JavaScript share a dedicated JS/TS adapter and
 Python/Go have dedicated adapters, while the other code languages are
 per-language adapters over a conservative shared C-like traversal. JSON, YAML,
-Markdown and SQL are separate heuristic document extractors. The JSON exposes
+TOML, Markdown and SQL are separate heuristic document extractors. The JSON exposes
 confidence, evidence and risk so callers do not have to treat every match as
 equally trustworthy.
 
@@ -152,14 +153,19 @@ cdiff \
 # Cheap manifest first: file list and line counts, no parsing
 cdiff --stat --format toon
 
-# Compact semantic output for an agent (paged to 100 changes by default)
+# Compact semantic output for an agent (paged to 100 changes by default;
+# reference checks are indexed whole-tree scans)
 cdiff --format toon
 
-# Check for stale references after a rename, across the whole tree
+# Cheaper plain textual scan, with no code/comment/string classification
 cdiff --format toon --impact repo
 
-# Same, but classify code references vs comments/strings
-cdiff --format toon --impact indexed
+# Before editing: who uses this symbol?
+cdiff refs getUser --format toon
+
+# Record a baseline before editing, then diff only your own edits
+BASE=$(cdiff --baseline)
+cdiff --baseline "$BASE"
 
 # Limit scope and report what was excluded
 cdiff --scope src/ --format toon
@@ -186,8 +192,9 @@ gives a compact tabular view. Output goes to stdout; diagnostics go to stderr.
    file/class/container moves and propagate renames so callers are not reported
    as modified.
 6. **Attach detail**: changed-line hunks clipped to each symbol, exact
-   parsed/skipped coverage, and textual or lexical-index reference checks for
-   renames, removals and signature changes.
+   parsed/skipped coverage, per-file roles (source/test/docs/migration/config)
+   and lexical-index reference checks for renames, removals and signature
+   changes. `cdiff refs <symbol>` reuses that index before a change exists.
 7. **Bound and format** the result: page changes, cap snippets/sites, then emit
    JSON, TOON or text.
 
@@ -270,7 +277,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Real fixture benchmark
 
-The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 46 real
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 48 real
 old/new cases: a service refactor and a comment/formatting variant for every
 language mode. The service case exercises rename, signature modification,
 addition and removal in one realistic file.
@@ -333,8 +340,8 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 222 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 46-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
-- changed-hunk, snippet-cap, pagination, impact-check, honest-coverage and document-format (JSON/YAML/Markdown/SQL) tests, including an end-to-end throwaway-git-repository contract test;
+- 238 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 48-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- changed-hunk, snippet-cap, pagination, impact-check, honest-coverage, baseline and pre-edit-reference tests, plus document-format (JSON/YAML/TOML/Markdown/SQL) tests, including an end-to-end throwaway-git-repository contract test;
 - C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
@@ -357,9 +364,10 @@ python3 bench/token_bench.py
 ## Git-native usage
 
 `cdiff` is an **additional tool**, not a replacement for git. It reads the
-repository through git plumbing, never checks out a tree and stores no state.
-Worktree comparisons include untracked files that are not ignored; `--staged`
-compares the index, where untracked files do not exist yet.
+repository through git plumbing, never checks out a tree and keeps no refs,
+index or cache state. `--baseline` writes only an unreferenced tree object (see
+below). Worktree comparisons include untracked files that are not ignored;
+`--staged` compares the index, where untracked files do not exist yet.
 
 | Command | Meaning |
 |---|---|
@@ -372,6 +380,9 @@ compares the index, where untracked files do not exist yet.
 | `cdiff --from A --to B` | explicit endpoints |
 | `cdiff --repo <path>` | run against another repository |
 | `cdiff -- <path>...` | path filters, as in `git diff -- <path>` |
+| `cdiff --baseline` | record the worktree as a tree object; prints its id |
+| `cdiff --baseline <tree>` | `<tree>..WORKTREE`, including untracked files |
+| `cdiff refs <symbol>` | whole-worktree references; no diff required |
 
 Options go before `--`:
 
@@ -391,6 +402,48 @@ git cdiff main...HEAD
 When the range contains exactly one commit, the response includes its full
 `commit` SHA string; TOON uses a short 12-character SHA. A multi-commit range or
 a worktree/index comparison has no single commit, so `commit` is omitted.
+
+## Baselines and pre-edit references
+
+A dirty worktree mixes your edits with whatever was already there. `cdiff
+--baseline` records the worktree as a **tree object** — no ref, no branch, no
+index update — and prints the object id. Snapshot before editing, then compare
+only what came after:
+
+```bash
+BASE=$(cdiff --baseline)    # before editing; prints a tree id
+# ...edit...
+cdiff --baseline "$BASE"    # only the edits since the baseline
+```
+
+`--baseline <tree>` snapshots the current worktree as a second tree and compares
+the two, so untracked, non-ignored files are compared like tracked ones. The
+same id also works with `--from` (`cdiff --from "$BASE"`), but a tree-to-worktree
+comparison cannot tell which untracked files were already in the baseline, so
+every untracked file looks newly added; prefer `--baseline <tree>`.
+
+The tree is an unreferenced git object: it never moves a branch or changes the
+index, and normal `git gc` may eventually remove it. Record a fresh baseline
+when you need one.
+
+A trusted manual recipe, if you would rather use git directly:
+
+```bash
+BASE=$(git stash create)    # writes a commit object; touches no ref or index
+cdiff --from "$BASE"        # tracked changes only; stash create skips untracked
+```
+
+Before editing, ask who already uses a symbol. `cdiff refs` runs the same
+one-shot lexical index as `--impact indexed`, but on its own:
+
+```bash
+cdiff refs getUser --format toon
+cdiff refs User.fetch --format json --sites 50
+```
+
+Sites are classified `code`, `comment`, `string` or `doc`, and the response
+reports `code_references` and `text_references` separately. It is a name-level
+scan, not a type-checked call graph.
 
 ## Risk and filtering
 
@@ -438,8 +491,15 @@ cdiff --format toon --base origin/main
 cdiff --format json --from HEAD~10 --to HEAD
 ```
 
+- **Before editing**, `cdiff refs <symbol>` gives the same indexed sites without
+  needing a change. **Before editing in a dirty tree**, `cdiff --baseline`
+  records the current worktree so the next diff contains only your edits.
+- The default reference check is `indexed` for **every output format** (JSON,
+  TOON, text) and every surface (CLI, HTTP, MCP); `--format` changes the
+  projection, never the reference semantics. `--impact repo` is the explicit
+  cheaper `text_scan`.
 - **JSON** is the stable contract: evidence, confidence, attributes, hunks,
-  coverage, impact, pagination and timings.
+  coverage, per-file `role`, impact, pagination and timings.
 - **TOON** is the compact projection of the same response.
 - **`--format agent`** is an alias for `--format toon`.
 - **`--stat`** is a parse-free manifest. `detail: "manifest"` is explicit, so a
@@ -457,12 +517,17 @@ cdiff --format json --from HEAD~10 --to HEAD
   A summary that reports no
   semantic changes always states how many files were parsed and how many were
   not analyzed.
-- Renames, removals and signature changes carry `impact`: a textual check
-  (`method: "text_scan"`) or a lexical whole-repo index (`method: "index"`) for
-  stale references or call sites, with a scope and capped sites. Indexed
-  impact reports `code_references` and `text_references` separately and marks
-  each site `code`, `comment` or `string`. `status: "no_references_found"`
-  means the search found none; it is not a type-checker proof.
+- Renames, removals and signature changes carry `impact`: the default
+  whole-tree lexical index (`method: "index"`) or a plain textual scan
+  (`method: "text_scan"` with `--impact repo`) for stale references or call
+  sites, with a scope and capped sites. Indexed impact reports
+  `code_references` and `text_references` separately and marks each site
+  `code`, `comment`, `string` or `doc`. `status: "no_references_found"` means
+  the search found none; it is not a type-checker proof.
+- `changes[].role` and `file_changes[].role` are `source`, `test`, `docs`,
+  `migration` or `config` (path heuristic; absent for unknown files), so a
+  docs-only or migration-only change is explicit rather than looking like
+  routine code.
 - `--fail-on breaking` makes CI exit 1 after printing the response when a
   public breaking change exists.
 
@@ -477,13 +542,13 @@ risk_reasons[2]: breaking_public_change,unparsed_changed_files
 counts: add=1 remove=0 rename=1 moved=0 modify=0 breaking=1 containers=0
 detail: full
 coverage: seen=3 parsed=2 skipped=1 degraded=0 excluded=0 manifest=false skipped_truncated=false
-changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
-  1,rename,fn,getUser,2,1,2,1,97,B
-  2,add,const,extra,0,0,3,5,100,x
+changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags,role}:
+  1,rename,fn,getUser,2,1,2,1,97,B,source
+  2,add,const,extra,0,0,3,5,100,x,source
 hunks[2]{n,old,new,removed,added,truncated}:
   1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
-impact[1]{n,kind,status,refs,code,text,scope,sites,truncated}:
-  1,stale,found,1,0,1,"repo:HEAD","README.md:2",false
+impact[1]{n,kind,status,method,refs,code,text,scope,sites,truncated}:
+  1,stale,found,index,1,0,1,"repo:HEAD","README.md:2",false
 skipped[1]{path,reason}:
   docs.txt,unsupported_language
 ```
@@ -522,6 +587,9 @@ curl 'http://127.0.0.1:8787/v1/diff?revspec=HEAD~1..HEAD&path=src/auth.ts'
 curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
   -H 'content-type: application/json' \
   -d '{"source":{"type":"inline","language":"typescript","old":"...","new":"..."},"options":{}}'
+
+# Pre-edit references for one symbol
+curl 'http://127.0.0.1:8787/v1/refs?symbol=getUser&repo=.&format=toon'
 ```
 
 | CLI | HTTP |
@@ -541,10 +609,13 @@ curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
 | `-- <path>` / `--scope` | repeated `path` |
 | `--format` | `format` |
 | `--pretty` | `pretty=true` |
+| `cdiff refs <symbol>` | `GET /v1/refs?symbol=...` |
 
 Responses use `application/json`, `text/toon` or `text/plain`. Gzip is
 negotiated with `Accept-Encoding: gzip`. Errors are JSON:
-`{"error":{"code","message","hint"}}`.
+`{"error":{"code","message","hint"}}`. `/v1/diff` follows
+[response-v1.schema.json](docs/schema/response-v1.schema.json);
+`/v1/refs` follows [refs-v1.schema.json](docs/schema/refs-v1.schema.json).
 
 ## MCP
 
@@ -558,11 +629,14 @@ Tools:
 - `diff_range` — any two revisions, with optional `merge_base` and path filters.
 - `diff_manifest` — cheap manifest (`--stat`), no parsing and no semantic
   claims. Use it first on large changes.
-- `diff_files` — two source strings, including JSON/YAML/Markdown/SQL.
+- `diff_files` — two source strings, including JSON/YAML/TOML/Markdown/SQL.
+- `references` — pre-edit whole-repo reference lookup for one symbol, with
+  `sites` classified `code`, `comment`, `string` or `doc`.
 
 MCP tools return TOON by default; pass `format: "json"` for the full contract.
 They accept `detail`, `impact`, `limit`, `offset`, `snippets`, `snippet_lines`,
-`max_hunks`, `impact_sites`, `min_confidence` and `public_only`. See
+`max_hunks`, `impact_sites`, `min_confidence` and `public_only`; `references`
+accepts `symbol`, `repo`, `sites` and `format`. See
 [`examples/mcp-config.json`](examples/mcp-config.json).
 
 ## Design notes
@@ -578,11 +652,14 @@ describe the current implementation.
 - Local scope handling is lightweight: shadowing and forward references are
   heuristics, not compiler guarantees.
 - `deep` and `auto` modes currently resolve to `fast`; there is no persistent
-  reference graph or cache. `--impact indexed` builds a one-shot lexical
-  whole-repo index (code vs comment/string), and the default `repo` mode is a
-  textual `git grep` scan; neither is a type-checked reference graph.
-- JSON/YAML/Markdown/SQL extractors are heuristic line/structure parsers, not
-  full language parsers.
+  reference graph or cache. The default `--impact indexed` builds a one-shot
+  lexical whole-repo index (code vs comment/string/doc); `--impact repo` is the
+  cheaper textual `git grep` scan. Neither is a type-checked reference graph,
+  and `cdiff refs` uses the same index.
+- JSON/YAML/TOML/Markdown/SQL extractors are heuristic line/structure parsers,
+  not full language parsers. TOML support covers tables, array tables,
+  dotted/quoted keys and multi-line values, but is not a full TOML validator.
+- File roles are path heuristics, not build-system knowledge.
 - Dependency changes are line-oriented specifier lists; they are not resolved
   packages or symbol-level import graphs.
 - C/C++ preprocessor macros are extracted as declarations, not expanded;

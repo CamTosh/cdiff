@@ -15,3 +15,7 @@ npx --yes ajv-cli@5 validate --spec=draft2020 \
 npx --yes ajv-cli@5 validate --spec=draft2020 \
   -s docs/schema/response-v1.schema.json \
   -d examples/response.json
+
+npx --yes ajv-cli@5 validate --spec=draft2020 \
+  -s docs/schema/refs-v1.schema.json \
+  -d examples/refs.json

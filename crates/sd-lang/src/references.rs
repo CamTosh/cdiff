@@ -76,7 +76,7 @@ fn syntax(language: Language) -> Option<Syntax> {
             quotes: &["'", "\""],
             multiline_quotes: false,
         }),
-        Language::Json | Language::Yaml | Language::Markdown => None,
+        Language::Json | Language::Yaml | Language::Toml | Language::Markdown => None,
     }
 }
 

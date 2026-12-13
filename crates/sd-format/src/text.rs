@@ -113,9 +113,13 @@ pub fn render(response: &DiffResponse) -> String {
                 (Some(add), Some(del)) => format!(" (+{add} -{del})"),
                 _ => String::new(),
             };
+            let role = change
+                .role
+                .map(|role| format!(" [{}]", role.as_str()))
+                .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "  file {:<8} {}{}{}",
+                "  file {:<8} {}{}{}{}",
                 file_change_label(change.kind),
                 change
                     .old_path
@@ -123,7 +127,8 @@ pub fn render(response: &DiffResponse) -> String {
                     .map(|path| format!("{path} -> "))
                     .unwrap_or_default(),
                 change.new_path.as_deref().unwrap_or(""),
-                counts
+                counts,
+                role
             );
         }
     }
@@ -179,13 +184,18 @@ pub fn render(response: &DiffResponse) -> String {
             }
             _ => change.name.clone(),
         };
+        let role = change
+            .role
+            .map(|role| format!(" [{}]", role.as_str()))
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "  {:<8} {:<10} {:<40} {}",
+            "  {:<8} {:<10} {:<40} {}{}",
             change.kind.as_str(),
             change.symbol_kind.as_str(),
             name,
-            location
+            location,
+            role
         );
         if let Some(branch) = change.attributes.get("branch").and_then(|v| v.as_object()) {
             let before = branch
@@ -295,13 +305,18 @@ pub fn render(response: &DiffResponse) -> String {
             }
             _ => change.name.clone(),
         };
+        let role = change
+            .role
+            .map(|role| format!(" [{}]", role.as_str()))
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "  {:<8} {:<10} {:<40} {}",
+            "  {:<8} {:<10} {:<40} {}{}",
             change.kind.as_str(),
             format!("container:{}", change.container_kind.as_str()),
             name,
-            location
+            location,
+            role
         );
         if let Some(origin) = change.attributes.get("origin").and_then(|v| v.as_object()) {
             if let (Some(before), Some(after)) = (

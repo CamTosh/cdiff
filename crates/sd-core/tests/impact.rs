@@ -46,6 +46,7 @@ fn change(kind: ChangeType, name: &str, renamed_from: Option<&str>) -> Change {
         hunks: Vec::new(),
         hunks_truncated: false,
         impact: None,
+        role: None,
     }
 }
 

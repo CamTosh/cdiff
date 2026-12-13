@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdiff.dev/schema/refs-v1.schema.json",
+  "title": "cdiff refs response v1",
+  "description": "Response returned by `cdiff refs <symbol>` and GET /v1/refs. This is not a diff: it reports the sites of one identifier in the working tree, classified by the indexed lexical scanner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "symbol",
+    "pattern",
+    "method",
+    "scope",
+    "status",
+    "references",
+    "code_references",
+    "text_references",
+    "sites",
+    "truncated",
+    "files_scanned",
+    "files_total"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The symbol as requested, including any qualifier."
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The leaf identifier actually searched."
+    },
+    "method": {
+      "const": "index",
+      "description": "The one-shot lexical index. There is no plain text_scan variant for refs."
+    },
+    "scope": {
+      "type": "string",
+      "const": "repo:worktree"
+    },
+    "status": {
+      "enum": [
+        "references_found",
+        "no_references_found",
+        "not_checked"
+      ]
+    },
+    "references": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "code_references": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "text_references": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/site"
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True when sites were capped or candidate discovery was capped."
+    },
+    "files_scanned": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Candidate files actually lexed."
+    },
+    "files_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tracked files considered for candidate discovery."
+    },
+    "note": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "excerpt",
+        "kind"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "code",
+            "comment",
+            "string",
+            "doc"
+          ]
+        }
+      }
+    }
+  }
+}

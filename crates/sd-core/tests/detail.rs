@@ -31,6 +31,7 @@ fn ts_change(name: &str, old_line: u32, new_line: u32, end_old: u32, end_new: u3
         hunks: Vec::new(),
         hunks_truncated: false,
         impact: None,
+        role: None,
     }
 }
 

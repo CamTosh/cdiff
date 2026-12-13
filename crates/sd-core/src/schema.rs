@@ -32,18 +32,19 @@ impl Detail {
 
 /// Where impact/reference checks look for remaining references.
 ///
-/// `Repo` searches the whole compared tree with `git grep` (or the provided
-/// inline sources); `Changed` searches only the changed files; `Off` skips the
-/// check and reports `not_checked`.
+/// `Indexed` (the default) searches the whole compared tree and classifies
+/// each hit as code, comment, string or doc. `Repo` is the cheaper, noisier
+/// plain `git grep` text scan. `Changed` searches only changed files; `Off`
+/// skips the check and reports `not_checked`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ImpactMode {
     Off,
     Changed,
     /// Whole-repository lexical index: candidates are discovered with
-    /// `git grep`, then classified as code, comment or string.
-    Indexed,
+    /// `git grep`, then classified as code, comment, string or doc.
     #[default]
+    Indexed,
     Repo,
 }
 
@@ -158,7 +159,7 @@ impl Default for Options {
             snippets: true,
             snippet_lines: 4,
             max_hunks: 8,
-            impact: ImpactMode::Repo,
+            impact: ImpactMode::Indexed,
             impact_sites: 3,
             offset: 0,
             limit: 100,
@@ -228,6 +229,7 @@ impl EngineInfo {
             documents: vec![
                 "json".to_string(),
                 "yaml".to_string(),
+                "toml".to_string(),
                 "sql".to_string(),
                 "markdown".to_string(),
             ],
@@ -261,6 +263,9 @@ pub struct Change {
     /// reference check was meaningful (rename, removal, signature change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impact: Option<Impact>,
+    /// Purpose of the file(s) this change lives in (test/docs/migration/...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<FileRole>,
 }
 
 /// One contiguous changed-line hunk inside a change.
@@ -320,8 +325,8 @@ pub enum ImpactStatus {
 pub struct Impact {
     pub kind: ImpactKind,
     pub status: ImpactStatus,
-    /// How the search was performed. Always `text_scan` today; the field is
-    /// stable so a future indexed search does not change the contract.
+    /// How the search was performed: `index` (default) or `text_scan`
+    /// (`--impact repo`). Both are lexical, not a type-checked reference graph.
     pub method: &'static str,
     /// The searched tree, for example `repo:worktree` or `inline:new`.
     pub scope: String,
@@ -345,12 +350,45 @@ pub struct ImpactSite {
     pub kind: ReferenceKind,
 }
 
+/// Whole-repo reference lookup for a symbol that is *not* part of a change.
+///
+/// `cdiff refs <symbol>` answers "who uses this before I edit it?" with the
+/// same one-shot lexical index as `--impact indexed`. It is deliberately
+/// separate from [`DiffResponse`]: no diff exists yet, so there is nothing to
+/// page, and `references` is not a change property.
+#[derive(Clone, Debug, Serialize)]
+pub struct RefsResponse {
+    pub schema_version: String,
+    /// The symbol as requested, including any qualifier.
+    pub symbol: String,
+    /// The identifier actually searched (the leaf segment of `symbol`).
+    pub pattern: String,
+    pub method: &'static str,
+    /// The searched tree, for example `repo:worktree`.
+    pub scope: String,
+    pub status: ImpactStatus,
+    pub references: usize,
+    pub code_references: usize,
+    pub text_references: usize,
+    pub sites: Vec<ImpactSite>,
+    pub truncated: bool,
+    /// Files actually lexed after candidate discovery.
+    pub files_scanned: usize,
+    /// Tracked files considered for candidate discovery.
+    pub files_total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReferenceKind {
     Code,
     Comment,
     String,
+    /// A mention in a prose/document format (Markdown, JSON/YAML/TOML values,
+    /// SQL comments) rather than in a code file.
+    Doc,
 }
 
 /// Exact parsed/unparsed accounting for one response.
@@ -509,6 +547,9 @@ pub struct ContainerChange {
     pub confidence_bucket: Option<ConfidenceBucket>,
     pub evidence: Vec<String>,
     pub attributes: BTreeMap<String, Value>,
+    /// Purpose of the file(s) this container lives in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<FileRole>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -576,6 +617,107 @@ pub struct FileChange {
     pub insertions: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deletions: Option<usize>,
+    /// What the file is for (tests, docs, migrations, config or source), so a
+    /// docs-only or migration-only change is not mistaken for routine code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<FileRole>,
+}
+
+/// Coarse purpose of a changed file. This is a path heuristic, not a build
+/// graph: it labels the common cases and returns `None` for unknown files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRole {
+    Source,
+    Test,
+    Docs,
+    Migration,
+    Config,
+}
+
+impl FileRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileRole::Source => "source",
+            FileRole::Test => "test",
+            FileRole::Docs => "docs",
+            FileRole::Migration => "migration",
+            FileRole::Config => "config",
+        }
+    }
+}
+
+/// Classify a changed path as source, test, docs, migration or config.
+pub fn file_role(path: &str) -> Option<FileRole> {
+    if path.is_empty() {
+        return None;
+    }
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    let components: Vec<&str> = lower.split('/').collect();
+
+    if components.iter().any(|component| {
+        matches!(
+            *component,
+            "migration" | "migrations" | "migrate" | "dbmate"
+        )
+    }) || lower.contains("db/migrate")
+    {
+        return Some(FileRole::Migration);
+    }
+    if components.iter().any(|component| {
+        matches!(
+            *component,
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "testing" | "fixtures"
+        )
+    }) || [".test.", ".spec.", "_test.", "_spec.", "test_", "spec_"]
+        .iter()
+        .any(|marker| name.contains(marker))
+    {
+        return Some(FileRole::Test);
+    }
+    if lower.ends_with(".md")
+        || lower.ends_with(".markdown")
+        || components
+            .iter()
+            .any(|component| matches!(*component, "docs" | "doc"))
+        || matches!(
+            name,
+            "readme"
+                | "readme.md"
+                | "changelog"
+                | "changelog.md"
+                | "contributing"
+                | "contributing.md"
+                | "license"
+                | "agents.md"
+        )
+    {
+        return Some(FileRole::Docs);
+    }
+    if matches!(
+        name.rsplit('.').next().unwrap_or(""),
+        "json"
+            | "jsonc"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "env"
+            | "properties"
+            | "lock"
+    ) || name.starts_with(".env")
+        || matches!(name, "dockerfile" | "makefile" | "justfile")
+        || components.contains(&".github")
+    {
+        return Some(FileRole::Config);
+    }
+    if Language::from_extension(&lower).is_some() {
+        return Some(FileRole::Source);
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -1055,5 +1197,45 @@ impl ErrorResponse {
                 details: None,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_role, FileRole};
+
+    #[test]
+    fn file_roles_classify_the_common_paths() {
+        assert_eq!(file_role("src/api.ts"), Some(FileRole::Source));
+        assert_eq!(
+            file_role("crates/sd-core/src/lib.rs"),
+            Some(FileRole::Source)
+        );
+        assert_eq!(file_role("src/api.test.ts"), Some(FileRole::Test));
+        assert_eq!(file_role("tests/fixtures/a.py"), Some(FileRole::Test));
+        assert_eq!(
+            file_role("fixtures/languages/toml/format/new.toml"),
+            Some(FileRole::Test)
+        );
+        assert_eq!(file_role("__tests__/App.tsx"), Some(FileRole::Test));
+        assert_eq!(file_role("README.md"), Some(FileRole::Docs));
+        assert_eq!(file_role("docs/agents.md"), Some(FileRole::Docs));
+        assert_eq!(
+            file_role("db/migrate/20240101_add_users.sql"),
+            Some(FileRole::Migration)
+        );
+        assert_eq!(
+            file_role("migrations/001_init.sql"),
+            Some(FileRole::Migration)
+        );
+        assert_eq!(file_role("Cargo.toml"), Some(FileRole::Config));
+        assert_eq!(file_role("config/app.yaml"), Some(FileRole::Config));
+        assert_eq!(file_role("package.json"), Some(FileRole::Config));
+        assert_eq!(
+            file_role(".github/workflows/ci.yml"),
+            Some(FileRole::Config)
+        );
+        assert_eq!(file_role("notes.txt"), None);
+        assert_eq!(file_role(""), None);
     }
 }

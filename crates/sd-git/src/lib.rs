@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use sd_core::schema::{FileChange, FileChangeType};
@@ -43,6 +44,56 @@ impl GitRepo {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Write the current working tree as a tree object without touching refs or
+    /// the real index.
+    ///
+    /// A temporary index is seeded from `HEAD` (or left empty on an unborn
+    /// branch), refreshed from the working tree with `git add -A`, and written
+    /// with `git write-tree`. The temporary index lives inside the git
+    /// directory, so it can never be staged, and is removed on every path.
+    ///
+    /// The returned tree includes tracked changes and untracked, non-ignored
+    /// files, so a later tree-to-tree comparison sees untracked files on the
+    /// same footing as tracked ones.
+    pub fn snapshot_worktree(&self) -> Result<String> {
+        let git_dir = self.git(&["rev-parse", "--absolute-git-dir"])?;
+        let git_dir = String::from_utf8_lossy(&git_dir.stdout).trim().to_string();
+        if git_dir.is_empty() {
+            bail!("git rev-parse returned no git directory");
+        }
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let index = Path::new(&git_dir).join(format!(
+            "cdiff-baseline-{}-{unique}.index",
+            std::process::id()
+        ));
+        let lock = PathBuf::from(format!("{}.lock", index.display()));
+
+        let result = (|| {
+            if self
+                .git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+                .is_ok()
+            {
+                self.git_with_index(&index, &["read-tree", "HEAD"])?;
+            } else {
+                self.git_with_index(&index, &["read-tree", "--empty"])?;
+            }
+            self.git_with_index(&index, &["add", "-A"])?;
+            let output = self.git_with_index(&index, &["write-tree"])?;
+            let tree = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if tree.is_empty() {
+                bail!("git write-tree returned no tree object");
+            }
+            Ok(tree)
+        })();
+
+        let _ = fs::remove_file(&index);
+        let _ = fs::remove_file(&lock);
+        result
     }
 
     pub fn diff(
@@ -189,6 +240,7 @@ impl GitRepo {
                     diff.warnings
                         .push(format!("untracked file {path} is not readable UTF-8"));
                 }
+                let role = sd_core::schema::file_role(&path);
                 diff.file_changes.push(FileChange {
                     kind: FileChangeType::Add,
                     old_path: None,
@@ -197,6 +249,7 @@ impl GitRepo {
                     attributes: BTreeMap::new(),
                     insertions: None,
                     deletions: None,
+                    role,
                 });
                 diff.pairs.push(GitFilePair {
                     old_path: None,
@@ -278,6 +331,27 @@ impl GitRepo {
         }
         Ok(output)
     }
+
+    /// Run git against an alternate index file, never the user's real index.
+    fn git_with_index(&self, index: &Path, args: &[&str]) -> Result<std::process::Output> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .args(args)
+            .env("GIT_INDEX_FILE", index)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let first_line = stderr
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("unknown git error");
+            bail!("{first_line}");
+        }
+        Ok(output)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -306,6 +380,8 @@ impl GitEntry {
             'C' => (FileChangeType::Add, None, self.new_path.clone()),
             _ => return None,
         };
+        let role =
+            sd_core::schema::file_role(new_path.as_deref().or(old_path.as_deref()).unwrap_or(""));
         Some(FileChange {
             kind,
             old_path,
@@ -314,6 +390,7 @@ impl GitEntry {
             attributes: BTreeMap::new(),
             insertions: None,
             deletions: None,
+            role,
         })
     }
 }
@@ -515,6 +592,7 @@ impl ManifestEntry {
             'M' | 'T' => (FileChangeType::Modify, None, self.new_path.clone()),
             _ => return None,
         };
+        let role = sd_core::schema::file_role(self.display_path());
         Some(FileChange {
             kind,
             old_path,
@@ -523,6 +601,7 @@ impl ManifestEntry {
             attributes: BTreeMap::new(),
             insertions: Some(self.insertions),
             deletions: Some(self.deletions),
+            role,
         })
     }
 

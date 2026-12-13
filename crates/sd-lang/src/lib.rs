@@ -1,7 +1,7 @@
 //! Tree-sitter language adapters and document extractors for `cdiff`.
 //!
 //! Every supported code [`Language`] is handled by exactly one
-//! [`LanguageAdapter`]. JSON, YAML, Markdown and SQL are handled by the
+//! [`LanguageAdapter`]. JSON, YAML, TOML, Markdown and SQL are handled by the
 //! heuristic extractors in `src/documents/`; they are listed in
 //! [`Language::DOCUMENTS`], dispatch through the same [`parse`] entry point,
 //! and are deliberately outside the tree-sitter adapter registry.

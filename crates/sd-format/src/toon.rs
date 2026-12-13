@@ -64,6 +64,7 @@ struct ChangeRow<'a> {
     new_line: u32,
     confidence: u32,
     flags: String,
+    role: &'static str,
 }
 
 #[derive(Serialize)]
@@ -79,6 +80,7 @@ struct ContainerRow<'a> {
     new_line: u32,
     confidence: u32,
     flags: String,
+    role: &'static str,
 }
 
 #[derive(Serialize)]
@@ -117,6 +119,7 @@ struct FileChangeRow {
     to: usize,
     add: String,
     del: String,
+    role: &'static str,
 }
 
 #[derive(Serialize)]
@@ -134,6 +137,7 @@ struct ImpactRow {
     n: usize,
     kind: &'static str,
     status: &'static str,
+    method: &'static str,
     refs: usize,
     code: usize,
     text: usize,
@@ -276,6 +280,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             new_line: nl,
             confidence: (change.confidence * 100.0).round() as u32,
             flags,
+            role: change.role.map(|role| role.as_str()).unwrap_or(""),
         });
 
         if let Some(from) = change
@@ -380,6 +385,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
                     sd_core::schema::ImpactStatus::NoReferencesFound => "none",
                     sd_core::schema::ImpactStatus::NotChecked => "unchecked",
                 },
+                method: impact.method,
                 refs: impact.references,
                 code: impact.code_references,
                 text: impact.text_references,
@@ -505,6 +511,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
                 new_line: nl,
                 confidence: (change.confidence * 100.0).round() as u32,
                 flags,
+                role: change.role.map(|role| role.as_str()).unwrap_or(""),
             }
         })
         .collect();
@@ -524,6 +531,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
                 .deletions
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
+            role: change.role.map(|role| role.as_str()).unwrap_or(""),
         })
         .collect();
 

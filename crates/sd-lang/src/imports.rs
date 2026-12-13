@@ -119,7 +119,11 @@ pub fn extract(language: Language, source: &str) -> Vec<String> {
                     out.insert(specifier);
                 }
             }
-            Language::Json | Language::Yaml | Language::Sql | Language::Markdown => {}
+            Language::Json
+            | Language::Yaml
+            | Language::Toml
+            | Language::Sql
+            | Language::Markdown => {}
         }
     }
     out.into_iter().filter(|value| !value.is_empty()).collect()

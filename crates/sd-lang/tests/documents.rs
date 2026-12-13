@@ -1,9 +1,9 @@
-//! End-to-end document diffs: JSON, YAML, Markdown and SQL must produce real
+//! End-to-end document diffs: JSON, YAML, TOML, Markdown and SQL must produce real
 //! semantic changes, hunks and honest degraded coverage rather than silence.
 
 use sd_core::model::{Language, ParseQuality};
 use sd_core::pipeline::build_response;
-use sd_core::schema::{ChangeType, Options};
+use sd_core::schema::{ChangeType, FileRole, Options};
 use sd_lang::parse;
 
 fn diff(language: Language, old: &str, new: &str, path: &str) -> sd_core::schema::DiffResponse {
@@ -347,6 +347,117 @@ fn psql_meta_commands_and_copy_payloads_are_ignored() {
             .changes
             .iter()
             .any(|change| change.name.contains("@example")),
+        "{:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn toml_tables_and_keys_report_add_modify_remove() {
+    assert_eq!(Language::from_extension("Cargo.toml"), Some(Language::Toml));
+    let old = "[server]\nhost = \"127.0.0.1\"\nport = 8080\n\n[logging]\nlevel = \"info\"\nformat = \"text\"\n";
+    let new =
+        "[server]\nhost = \"0.0.0.0\"\nport = 8080\ntimeout = 30\n\n[logging]\nlevel = \"debug\"\n";
+    let response = diff(Language::Toml, old, new, "config.toml");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(names.contains(&(ChangeType::Modify, "host")), "{names:?}");
+    assert!(names.contains(&(ChangeType::Add, "timeout")), "{names:?}");
+    assert!(names.contains(&(ChangeType::Modify, "level")), "{names:?}");
+    assert!(names.contains(&(ChangeType::Remove, "format")), "{names:?}");
+    assert!(
+        !names.iter().any(|(_, name)| *name == "server"),
+        "table containers must not duplicate child changes: {names:?}"
+    );
+    assert!(
+        response
+            .changes
+            .iter()
+            .all(|change| change.role == Some(FileRole::Config)),
+        "{:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn document_changes_carry_file_roles() {
+    let old = "# Title\n\nold body\n";
+    let new = "# Title\n\nnew body\n";
+    let response = diff(Language::Markdown, old, new, "README.md");
+    assert!(!response.changes.is_empty());
+    assert!(response
+        .changes
+        .iter()
+        .all(|change| change.role == Some(FileRole::Docs)));
+}
+
+#[test]
+fn toml_multiline_values_quoted_keys_and_comments_are_handled() {
+    let old = "[build]\nports = [\n  80,\n  443,\n]\n\"cert-file\" = \"/etc/a.pem\"\nnotes = \"\"\"\nhello # not a comment\n\"\"\"\n";
+    let new = "[build]\nports = [\n  80,\n  8443,\n]\n\"cert-file\" = \"/etc/b.pem\"\nnotes = \"\"\"\nhello # not a comment\n\"\"\"\n";
+    let response = diff(Language::Toml, old, new, "build.toml");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(names.contains(&(ChangeType::Modify, "ports")), "{names:?}");
+    assert!(
+        names.contains(&(ChangeType::Modify, "cert-file")),
+        "{names:?}"
+    );
+    assert!(
+        !response.changes.iter().any(|change| change.name == "notes"),
+        "a multi-line string with a `#` inside must not be truncated into a change: {names:?}"
+    );
+
+    let reformatted = diff(
+        Language::Toml,
+        old,
+        "# reformatted\n[build]\n\"cert-file\" = \"/etc/a.pem\"\nnotes = \"\"\"\nhello # not a comment\n\"\"\"\nports = [ 80, 443 ]\n",
+        "build.toml",
+    );
+    assert!(
+        reformatted.changes.is_empty(),
+        "formatting-only TOML must be a no-op: {:?}",
+        reformatted.changes
+    );
+}
+
+#[test]
+fn toml_array_tables_keep_entries_distinct() {
+    let old =
+        "[[products]]\nname = \"hammer\"\nsku = 1\n\n[[products]]\nname = \"nail\"\nsku = 2\n";
+    let new =
+        "[[products]]\nname = \"hammer\"\nsku = 1\n\n[[products]]\nname = \"screw\"\nsku = 2\n";
+    let response = diff(Language::Toml, old, new, "catalog.toml");
+    assert_eq!(
+        response
+            .changes
+            .iter()
+            .map(|change| (change.kind, change.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(ChangeType::Modify, "name")],
+        "{:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn toml_comments_inside_arrays_do_not_close_the_value() {
+    let old = "ports = [\n  80, # ] is not a closing bracket\n  443,\n]\nname = \"a\"\n";
+    let new = "ports = [\n  80, # ] is not a closing bracket\n  8443,\n]\nname = \"a\"\n";
+    let response = diff(Language::Toml, old, new, "ports.toml");
+    assert_eq!(
+        response
+            .changes
+            .iter()
+            .map(|change| (change.kind, change.name.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(ChangeType::Modify, "ports")],
         "{:?}",
         response.changes
     );

@@ -38,6 +38,7 @@ languages! {
     Bash => "bash",
     Json => "json",
     Yaml => "yaml",
+    Toml => "toml",
     Sql => "sql",
     Markdown => "markdown",
 }
@@ -70,6 +71,7 @@ impl Language {
     pub const DOCUMENTS: &'static [Language] = &[
         Language::Json,
         Language::Yaml,
+        Language::Toml,
         Language::Sql,
         Language::Markdown,
     ];
@@ -77,7 +79,7 @@ impl Language {
     pub fn is_document(self) -> bool {
         matches!(
             self,
-            Language::Json | Language::Yaml | Language::Sql | Language::Markdown
+            Language::Json | Language::Yaml | Language::Toml | Language::Sql | Language::Markdown
         )
     }
 
@@ -128,6 +130,8 @@ impl Language {
             Some(Language::Json)
         } else if path.ends_with(".yaml") || path.ends_with(".yml") {
             Some(Language::Yaml)
+        } else if path.ends_with(".toml") {
+            Some(Language::Toml)
         } else if path.ends_with(".sql") || path.ends_with(".psql") {
             Some(Language::Sql)
         } else if path.ends_with(".md") || path.ends_with(".markdown") {
@@ -160,10 +164,11 @@ impl std::str::FromStr for Language {
             "bash" | "sh" | "shell" => Ok(Language::Bash),
             "json" => Ok(Language::Json),
             "yaml" | "yml" => Ok(Language::Yaml),
+            "toml" => Ok(Language::Toml),
             "sql" => Ok(Language::Sql),
             "markdown" | "md" => Ok(Language::Markdown),
             other => Err(format!(
-                "unsupported language `{other}` (expected typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql or markdown)"
+                "unsupported language `{other}` (expected typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql or markdown)"
             )),
         }
     }
@@ -611,6 +616,7 @@ mod tests {
             (Language::Json, "a.json"),
             (Language::Yaml, "a.yaml"),
             (Language::Yaml, "a.yml"),
+            (Language::Toml, "a.toml"),
             (Language::Sql, "a.sql"),
             (Language::Markdown, "a.md"),
             (Language::Markdown, "a.markdown"),

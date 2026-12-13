@@ -56,6 +56,7 @@
             "bash",
             "json",
             "yaml",
+            "toml",
             "sql",
             "markdown"
           ],

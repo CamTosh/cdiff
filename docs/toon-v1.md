@@ -22,15 +22,15 @@ files[3]{id,path}:
   1,docs.txt
   2,src/api.ts
   3,src/app.ts
-changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
-  1,rename,fn,getUser,2,1,2,1,97,B
-  2,add,const,extra,0,0,3,5,100,x
+changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags,role}:
+  1,rename,fn,getUser,2,1,2,1,97,B,source
+  2,add,const,extra,0,0,3,5,100,x,source
 renames[1]{n,from,to}:
   1,fetchUser,getUser
 hunks[2]{n,old,new,removed,added,truncated}:
   1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
-impact[1]{n,kind,status,refs,code,text,scope,sites,truncated}:
-  1,stale,found,1,0,1,"repo:HEAD","README.md:2",false
+impact[1]{n,kind,status,method,refs,code,text,scope,sites,truncated}:
+  1,stale,found,index,1,0,1,"repo:HEAD","README.md:2",false
 skipped[1]{path,reason}:
   docs.txt,unsupported_language
 ```
@@ -50,15 +50,15 @@ skipped[1]{path,reason}:
 | `coverage` | compact parsed/skipped/excluded/manifest counters; see JSON `coverage` |
 | `page` | only when paged: returned/total for changes, containers and files, offset, limit and next-page hint |
 | `files` | `id,path`; IDs are local to this response |
-| `changes` | one row per semantic change |
+| `changes` | one row per semantic change; `role` is `source`, `test`, `docs`, `migration`, `config` or empty when unknown |
 | `container_changes` | only when a container changed; see below |
 | `renames` | only when a symbol name changed; `n` matches `changes.n` |
 | `signatures` | only when a signature changed; `n` matches `changes.n` |
-| `file_changes` | file-level add/remove/rename/move/modify with `add`/`del` counts (manifest responses list every changed file) |
+| `file_changes` | file-level add/remove/rename/move/modify with `add`/`del` counts and a `role` (`source`, `test`, `docs`, `migration`, `config`, or empty when unknown); manifest responses list every changed file |
 | `hunks` | changed-line snippets; `n` matches `changes.n`, ranges are `start-end` |
 | `branches` | preprocessor branch changes; `n` matches `changes.n` |
 | `dependencies` | file-level import changes: `file`, `added`, `removed` joined by `\|` |
-| `impact` | reference-check result; `kind` is `stale` or `calls`, `status` is `found`, `none` or `unchecked`, `refs`/`code`/`text` counts, `sites` is `file:line` joined by `\|` |
+| `impact` | reference-check result; `kind` is `stale` or `calls`, `status` is `found`, `none` or `unchecked`, `method` is `index` or `text_scan`, `refs`/`code`/`text` counts, `sites` is `file:line` joined by `\|` |
 | `skipped` | bounded unparsed-file list with machine-readable reasons |
 | `excluded` | bounded list of changed paths removed by `--scope` |
 | `warnings` | parse/skip warnings |
@@ -77,6 +77,7 @@ skipped[1]{path,reason}:
 | `new_line` | start line after, `0` if absent |
 | `confidence` | integer percentage (0–100) |
 | `flags` | compact flags below |
+| `role` | `source`, `test`, `docs`, `migration`, `config` or empty |
 
 ### `container_changes`
 
@@ -95,6 +96,7 @@ extensions and Ruby modules.
 | `old_file`, `old_line`, `new_file`, `new_line` | file IDs and start lines, `0` if absent |
 | `confidence` | integer percentage (0–100) |
 | `flags` | same flags as `changes` |
+| `role` | `source`, `test`, `docs`, `migration`, `config` or empty |
 
 ### Flags
 
@@ -116,6 +118,33 @@ tabular rows. On the repository fixtures the compact projection has historically
 measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.2 fields
 (coverage, hunks, impact) add detail but stay bounded by `--limit`,
 `--snippet-lines` and `--impact-sites`.
+
+## Refs view
+
+`cdiff refs <symbol> --format toon` is a separate, single-purpose view (not a
+diff, so it has no `changes`/`coverage` tables):
+
+```text
+v: "1.2"
+symbol: User.fetch
+pattern: fetch
+method: index
+scope: "repo:worktree"
+status: found
+references: 3
+code: 2
+text: 1
+files_scanned: 2
+files_total: 9
+sites[2]{file,line,column,kind,excerpt}:
+  src/api.ts,4,6,code,fetch(id);
+  README.md,2,6,doc,Uses fetch.
+truncated: false
+note: lexical whole-repo index ...
+```
+
+`kind` is `code`, `comment`, `string` or `doc`; `sites` is capped by `--sites`
+(default 20, `0` = unlimited).
 
 Use JSON for tools that need the full contract. Use TOON when an agent needs to
 know **what changed** and then decide which files to open.

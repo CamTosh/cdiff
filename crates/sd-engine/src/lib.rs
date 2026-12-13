@@ -13,8 +13,9 @@ use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
 use sd_core::model::{Container, Language, ParseQuality, Symbol};
 use sd_core::pipeline::{build_response, line_stats_full, InputTimings};
 use sd_core::schema::{
-    Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode, Options, RequestSource,
-    SkipReason, SkippedFile, Stats, Timings, Warning,
+    Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode, ImpactSite,
+    ImpactStatus, Options, ReferenceKind, RefsResponse, RequestSource, SkipReason, SkippedFile,
+    Stats, Timings, Warning,
 };
 use sd_git::{GitFilePair, GitRepo, GrepSide};
 
@@ -390,7 +391,7 @@ impl Engine {
             },
         );
         response.detail = options.detail;
-        apply_inline_impact(&mut response, new_source, &new_path, options, language);
+        apply_inline_impact(&mut response, new_source, &new_path, options);
         response.pagination = paginate(&mut response, options);
         Ok(response)
     }
@@ -693,6 +694,135 @@ impl Engine {
             ..Default::default()
         }
     }
+
+    /// Snapshot the working tree as a tree object (no refs, no index changes).
+    ///
+    /// The object id can be passed back to `diff_git` as `from`, or used with
+    /// `--baseline <tree>` to compare only the edits made after the snapshot.
+    pub fn snapshot_worktree(repo: Option<&str>) -> Result<String, EngineError> {
+        let repo_path = repo.filter(|path| !path.is_empty()).unwrap_or(".");
+        GitRepo::open(repo_path)
+            .map_err(EngineError::git)?
+            .snapshot_worktree()
+            .map_err(EngineError::git)
+    }
+
+    /// Find references to a symbol in the current working tree.
+    ///
+    /// This runs before any edit exists, so it cannot hang off a
+    /// [`DiffResponse`]. It reuses the same one-shot lexical index as
+    /// `--impact indexed`: `git grep` discovers candidate files, then each
+    /// supported language classifies occurrences as code, comment, string or
+    /// doc. Document formats count as text references.
+    pub fn refs(
+        symbol: &str,
+        repo: Option<&str>,
+        max_sites: usize,
+    ) -> Result<RefsResponse, EngineError> {
+        let symbol = symbol.trim();
+        if symbol.is_empty() {
+            return Err(EngineError::invalid(
+                "empty symbol",
+                "Pass a symbol name, for example `cdiff refs getUser`.",
+            ));
+        }
+        let pattern = symbol
+            .rsplit('.')
+            .next()
+            .unwrap_or(symbol)
+            .trim()
+            .to_string();
+        if pattern.is_empty() {
+            return Err(EngineError::invalid(
+                format!("`{symbol}` has no searchable identifier"),
+                "Pass a symbol such as `getUser` or `User.fetch`.",
+            ));
+        }
+        let repo_path = repo.filter(|path| !path.is_empty()).unwrap_or(".");
+        let git_repo = GitRepo::open(repo_path).map_err(EngineError::git)?;
+        let side = GrepSide::Worktree;
+        let candidate = git_repo
+            .grep(std::slice::from_ref(&pattern), &side)
+            .map_err(EngineError::git)?;
+        let mut files: Vec<String> = candidate
+            .hits
+            .iter()
+            .map(|hit| hit.file.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut truncated = candidate.truncated;
+        if files.len() > 2_000 {
+            files.truncate(2_000);
+            truncated = true;
+        }
+        let read = git_repo
+            .read_text_files(&files, &side)
+            .map_err(EngineError::git)?;
+        truncated |= read.truncated;
+
+        let cap = if max_sites == 0 {
+            usize::MAX
+        } else {
+            max_sites
+        };
+        let mut code_references = 0usize;
+        let mut text_references = 0usize;
+        let mut sites: Vec<ImpactSite> = Vec::new();
+        for (path, source) in &read.files {
+            for hit in indexed_hits(path, source, std::slice::from_ref(&pattern)) {
+                match hit.kind {
+                    ReferenceKind::Code => code_references += 1,
+                    ReferenceKind::Comment | ReferenceKind::String | ReferenceKind::Doc => {
+                        text_references += 1;
+                    }
+                }
+                if sites.len() < cap {
+                    sites.push(ImpactSite {
+                        file: path.clone(),
+                        line: hit.line,
+                        column: hit.column,
+                        excerpt: sd_core::impact::excerpt(&hit.text),
+                        kind: hit.kind,
+                    });
+                }
+            }
+        }
+        let references = code_references + text_references;
+        truncated |= references > sites.len();
+        let files_scanned = read
+            .files
+            .iter()
+            .filter(|(path, _)| Language::from_extension(path).is_some())
+            .count();
+        let status = if references == 0 {
+            ImpactStatus::NoReferencesFound
+        } else {
+            ImpactStatus::ReferencesFound
+        };
+        let mut note = String::from(
+            "lexical whole-repo index; matches the identifier name, classified as code, comment, string or doc; not a type-checked call graph",
+        );
+        if symbol != pattern {
+            note.push_str(&format!("; searched the leaf `{pattern}` of `{symbol}`"));
+        }
+        Ok(RefsResponse {
+            schema_version: sd_core::schema::SCHEMA_VERSION.to_string(),
+            symbol: symbol.to_string(),
+            pattern,
+            method: "index",
+            scope: "repo:worktree".to_string(),
+            status,
+            references,
+            code_references,
+            text_references,
+            sites,
+            truncated,
+            files_scanned,
+            files_total: candidate.files_scanned,
+            note: Some(note),
+        })
+    }
 }
 
 fn inline_manifest_response(
@@ -754,6 +884,7 @@ fn inline_manifest_response(
             attributes: Default::default(),
             insertions: None,
             deletions: None,
+            role: sd_core::schema::file_role(new_path),
         }]
     } else if old_source != new_source {
         vec![sd_core::schema::FileChange {
@@ -764,6 +895,7 @@ fn inline_manifest_response(
             attributes: Default::default(),
             insertions: Some(stats.insertions),
             deletions: Some(stats.deletions),
+            role: sd_core::schema::file_role(new_path),
         }]
     } else {
         Vec::new()
@@ -898,12 +1030,51 @@ fn hit_column(text: &str, patterns: &[String]) -> u32 {
         .unwrap_or(1)
 }
 
+/// Lex one candidate file for the indexed impact/refs search.
+///
+/// Code files use the language-aware comment/string scanner. Document formats
+/// (Markdown, JSON, YAML, TOML, SQL) have no code lexer, so a whole-identifier
+/// match on a line is reported as a `doc` reference instead of being dropped:
+/// docs are still a real place a stale name can remain.
+fn indexed_hits(path: &str, source: &str, patterns: &[String]) -> Vec<ReferenceHit> {
+    let Some(language) = Language::from_extension(path) else {
+        return Vec::new();
+    };
+    if language.is_document() {
+        let mut hits = Vec::new();
+        for (idx, line) in source.lines().enumerate() {
+            if patterns
+                .iter()
+                .any(|pattern| sd_core::impact::contains_identifier(line, pattern))
+            {
+                hits.push(ReferenceHit {
+                    file: path.to_string(),
+                    line: idx as u32 + 1,
+                    column: hit_column(line, patterns),
+                    text: line.to_string(),
+                    kind: ReferenceKind::Doc,
+                });
+            }
+        }
+        return hits;
+    }
+    sd_lang::references::scan(language, source, patterns)
+        .into_iter()
+        .map(|hit| ReferenceHit {
+            file: path.to_string(),
+            line: hit.line,
+            column: hit.column,
+            text: hit.text,
+            kind: hit.kind,
+        })
+        .collect()
+}
+
 fn apply_inline_impact(
     response: &mut DiffResponse,
     new_source: &str,
     new_path: &str,
     options: &Options,
-    language: Language,
 ) {
     if options.detail != Detail::Full {
         return;
@@ -920,16 +1091,7 @@ fn apply_inline_impact(
         return;
     }
     if options.impact == ImpactMode::Indexed {
-        let hits: Vec<ReferenceHit> = sd_lang::references::scan(language, new_source, &patterns)
-            .into_iter()
-            .map(|hit| ReferenceHit {
-                file: new_path.to_string(),
-                line: hit.line,
-                column: hit.column,
-                text: hit.text,
-                kind: hit.kind,
-            })
-            .collect();
+        let hits = indexed_hits(new_path, new_source, &patterns);
         attach_indexed_impact(
             &mut response.changes,
             &hits,
@@ -1162,21 +1324,7 @@ fn apply_indexed_git_impact(
     truncated |= read.truncated;
     let mut hits = Vec::new();
     for (path, source) in &read.files {
-        let Some(language) = Language::from_extension(path) else {
-            continue;
-        };
-        if language.is_document() {
-            continue;
-        }
-        for hit in sd_lang::references::scan(language, source, &patterns) {
-            hits.push(ReferenceHit {
-                file: path.clone(),
-                line: hit.line,
-                column: hit.column,
-                text: hit.text,
-                kind: hit.kind,
-            });
-        }
+        hits.extend(indexed_hits(path, source, &patterns));
     }
     attach_indexed_impact(
         changes,
@@ -1185,10 +1333,15 @@ fn apply_indexed_git_impact(
         options.impact_sites,
         truncated,
     );
+    let files_scanned = read
+        .files
+        .iter()
+        .filter(|(path, _)| Language::from_extension(path).is_some())
+        .count();
     coverage.impact_scan = Some(sd_core::schema::ImpactScan {
         scope,
         method: "index",
-        files_scanned: read.files.len(),
+        files_scanned,
         files_total: candidate.files_scanned,
         truncated,
     });
@@ -1223,6 +1376,7 @@ fn default_path(language: Language) -> &'static str {
         Language::Bash => "input.sh",
         Language::Json => "input.json",
         Language::Yaml => "input.yaml",
+        Language::Toml => "input.toml",
         Language::Sql => "input.sql",
         Language::Markdown => "input.md",
     }
@@ -1320,7 +1474,7 @@ pub fn language_from_str(value: &str) -> Result<Language, EngineError> {
     Language::from_str(value).map_err(|_| {
         EngineError::invalid(
             format!("unsupported language `{value}`"),
-            "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby or bash.",
+            "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, toml, sql or markdown.",
         )
     })
 }

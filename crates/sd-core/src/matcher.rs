@@ -55,6 +55,7 @@ impl MatchContext {
             attributes: BTreeMap::new(),
             insertions: None,
             deletions: None,
+            role: crate::schema::file_role(new_path),
         });
     }
 }
@@ -338,6 +339,20 @@ pub fn diff_symbols_with_containers(
     cap_degraded_containers(&mut result.container_changes, context);
     sort_changes(&mut result.changes);
     sort_container_changes(&mut result.container_changes);
+    for change in &mut result.changes {
+        change.role = change
+            .new
+            .as_ref()
+            .or(change.old.as_ref())
+            .and_then(|location| crate::schema::file_role(&location.file));
+    }
+    for change in &mut result.container_changes {
+        change.role = change
+            .new
+            .as_ref()
+            .or(change.old.as_ref())
+            .and_then(|location| crate::schema::file_role(&location.file));
+    }
     result
 }
 
@@ -1421,6 +1436,7 @@ fn build_container_change(
         confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
         evidence,
         attributes,
+        role: None,
     }
 }
 
@@ -1802,6 +1818,7 @@ fn build_change(
         hunks: Vec::new(),
         hunks_truncated: false,
         impact: None,
+        role: None,
     }
 }
 
@@ -1868,6 +1885,7 @@ fn added_change(sym: &Symbol) -> Change {
         hunks: Vec::new(),
         hunks_truncated: false,
         impact: None,
+        role: None,
     }
 }
 
@@ -1901,6 +1919,7 @@ fn removed_change(sym: &Symbol) -> Change {
         hunks: Vec::new(),
         hunks_truncated: false,
         impact: None,
+        role: None,
     }
 }
 
