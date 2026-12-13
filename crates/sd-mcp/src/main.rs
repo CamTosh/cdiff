@@ -153,7 +153,9 @@ fn tools() -> Vec<Value> {
                     "language": {"type": "string", "enum": ["typescript", "javascript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift", "ruby", "bash"]},
                     "old": {"type": "string"},
                     "new": {"type": "string"},
-                    "path": {"type": "string", "description": "Virtual file path used in locations."},
+                    "old_path": {"type": "string", "description": "Path of the old side used in locations, for example `src/api.ts`."},
+                    "new_path": {"type": "string", "description": "Path of the new side. Defaults to old_path."},
+                    "path": {"type": "string", "description": "Deprecated alias for old_path."},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
@@ -285,8 +287,13 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
                 language,
                 old: required_string(arguments, "old")?,
                 new: required_string(arguments, "new")?,
-                path: arguments
-                    .get("path")
+                old_path: arguments
+                    .get("old_path")
+                    .or_else(|| arguments.get("path"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+                new_path: arguments
+                    .get("new_path")
                     .and_then(|value| value.as_str())
                     .map(str::to_string),
             }

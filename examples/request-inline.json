@@ -2,7 +2,8 @@
   "source": {
     "type": "inline",
     "language": "typescript",
-    "path": "src/api.ts",
+    "old_path": "src/api.ts",
+    "new_path": "src/api.ts",
     "old": "export async function fetchUser(id: string): Promise<User> {\n  return db.users.find(id);\n}\n",
     "new": "export async function getUser(id: string): Promise<User> {\n  return db.users.find(id);\n}\n"
   },

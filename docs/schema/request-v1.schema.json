@@ -65,9 +65,17 @@
           "type": "string",
           "description": "New source text."
         },
+        "old_path": {
+          "type": "string",
+          "description": "Path of the old side used in locations, for example `src/api.ts`."
+        },
+        "new_path": {
+          "type": "string",
+          "description": "Path of the new side. Defaults to old_path when omitted."
+        },
         "path": {
           "type": "string",
-          "description": "Optional virtual path used in locations, for example `src/api.ts`."
+          "description": "Deprecated alias for old_path."
         }
       }
     },

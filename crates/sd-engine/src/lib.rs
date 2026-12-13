@@ -224,8 +224,16 @@ impl Engine {
                 language,
                 old,
                 new,
-                path,
-            } => Self::diff_inline(language, &old, &new, path.as_deref(), &options),
+                old_path,
+                new_path,
+            } => Self::diff_inline(
+                language,
+                &old,
+                &new,
+                old_path.as_deref(),
+                new_path.as_deref(),
+                &options,
+            ),
             RequestSource::Git {
                 repo,
                 from,
@@ -255,7 +263,8 @@ impl Engine {
         language: Language,
         old_source: &str,
         new_source: &str,
-        path: Option<&str>,
+        old_path: Option<&str>,
+        new_path: Option<&str>,
         options: &Options,
     ) -> Result<DiffResponse, EngineError> {
         if old_source.len() > options.max_file_bytes {
@@ -272,13 +281,15 @@ impl Engine {
                 options.max_file_bytes,
             ));
         }
-        let path = path
+        let fallback = default_path(language).to_string();
+        let old_path = old_path.map(str::to_string).unwrap_or(fallback);
+        let new_path = new_path
             .map(str::to_string)
-            .unwrap_or_else(|| default_path(language).to_string());
+            .unwrap_or_else(|| old_path.clone());
         let parse_start = Instant::now();
         let (old_unit, new_unit) = std::thread::scope(|scope| {
-            let old = scope.spawn(|| sd_lang::parse(language, &path, old_source));
-            let new = sd_lang::parse(language, &path, new_source);
+            let old = scope.spawn(|| sd_lang::parse(language, &old_path, old_source));
+            let new = sd_lang::parse(language, &new_path, new_source);
             let old = old
                 .join()
                 .map_err(|_| EngineError::internal("old parser thread panicked"))?;
@@ -575,5 +586,74 @@ mod tests {
         };
         let error = spec.resolve().unwrap_err();
         assert_eq!(error.code(), "INVALID_REQUEST");
+    }
+
+    #[test]
+    fn inline_mode_labels_each_side_with_its_own_path() {
+        let old = "export function alpha(a: number) { return a * 2; }\n";
+        let new = "export function beta(a: number) { const b = a; return b + 1; }\n";
+        let response = Engine::diff_inline(
+            Language::TypeScript,
+            old,
+            new,
+            Some("src/old.ts"),
+            Some("src/new.ts"),
+            &Options::default(),
+        )
+        .unwrap();
+
+        assert!(!response.changes.is_empty());
+        for change in &response.changes {
+            if let Some(location) = &change.old {
+                assert_eq!(location.file, "src/old.ts", "{:?}", change.kind);
+            }
+            if let Some(location) = &change.new {
+                assert_eq!(location.file, "src/new.ts", "{:?}", change.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn inline_mode_detects_a_file_rename() {
+        let source = "export function keep(a: number) { return a; }\n";
+        let response = Engine::diff_inline(
+            Language::TypeScript,
+            source,
+            source,
+            Some("src/old.ts"),
+            Some("src/new.ts"),
+            &Options::default(),
+        )
+        .unwrap();
+
+        assert_eq!(response.file_changes.len(), 1);
+        assert_eq!(
+            response.file_changes[0].kind,
+            sd_core::schema::FileChangeType::Rename
+        );
+        assert_eq!(
+            response.file_changes[0].old_path.as_deref(),
+            Some("src/old.ts")
+        );
+        assert_eq!(
+            response.file_changes[0].new_path.as_deref(),
+            Some("src/new.ts")
+        );
+    }
+
+    #[test]
+    fn legacy_single_path_still_defaults_both_sides() {
+        let request: DiffRequest = serde_json::from_str(
+            r#"{"source":{"type":"inline","language":"typescript","old":"","new":"","path":"src/api.ts"}}"#,
+        )
+        .unwrap();
+        let RequestSource::Inline {
+            old_path, new_path, ..
+        } = request.source
+        else {
+            panic!("expected inline source");
+        };
+        assert_eq!(old_path.as_deref(), Some("src/api.ts"));
+        assert_eq!(new_path, None);
     }
 }

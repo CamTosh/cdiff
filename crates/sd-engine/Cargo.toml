@@ -15,3 +15,6 @@ rayon.workspace = true
 sd-core = { version = "0.1.0", path = "../sd-core" }
 sd-lang = { version = "0.1.0", path = "../sd-lang" }
 sd-git = { version = "0.1.0", path = "../sd-git" }
+
+[dev-dependencies]
+serde_json.workspace = true

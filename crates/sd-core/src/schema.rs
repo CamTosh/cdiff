@@ -21,8 +21,12 @@ pub enum RequestSource {
         language: Language,
         old: String,
         new: String,
+        /// Path of the old side. `path` is accepted as a legacy alias.
+        #[serde(default, alias = "path")]
+        old_path: Option<String>,
+        /// Path of the new side. Defaults to `old_path` when omitted.
         #[serde(default)]
-        path: Option<String>,
+        new_path: Option<String>,
     },
     Git {
         repo: String,

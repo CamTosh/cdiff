@@ -232,13 +232,13 @@ fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliEr
         let old_source = read_text(old_path, options.max_file_bytes)?;
         let new_source = read_text(new_path, options.max_file_bytes)?;
         let language = resolve_language(args.language.as_deref(), Some(old_path), Some(new_path))?;
-        let path = new_path.display().to_string();
         return Ok(DiffRequest {
             source: RequestSource::Inline {
                 language,
                 old: old_source,
                 new: new_source,
-                path: Some(path),
+                old_path: Some(old_path.display().to_string()),
+                new_path: Some(new_path.display().to_string()),
             },
             options,
         });
