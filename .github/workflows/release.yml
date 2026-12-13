@@ -11,6 +11,7 @@ permissions:
 jobs:
   binaries:
     name: Binaries (${{ matrix.target }})
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -52,6 +53,7 @@ jobs:
   publish:
     name: Publish crates.io
     needs: binaries
+    if: ${{ github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && needs.binaries.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

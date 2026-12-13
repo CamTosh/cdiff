@@ -1,32 +1,26 @@
 # Releasing
 
-## One-time setup
+## First publish (required)
 
-Add a crates.io API token as a repository secret named
-`CARGO_REGISTRY_TOKEN`. The token needs publish rights for the `cdiff`,
-`cdiff-api`, `cdiff-mcp` and `sd-*` crates.
+crates.io trusted publishing can only be configured **after** a crate exists.
+The first release therefore needs a one-time API token.
 
-## Version bump
-
-1. Update `version` in the root `Cargo.toml` workspace package section.
-2. Run `cargo check --workspace` to refresh `Cargo.lock`.
-3. Update `CHANGELOG.md`.
-4. Commit and push.
-
-## Tag
+1. Create a crates.io token at <https://crates.io/settings/tokens>.
+   Grant `publish-new` and `publish-update` for the initial release.
+2. Add it as the GitHub Actions secret `CARGO_REGISTRY_TOKEN`:
+   **Settings → Secrets and variables → Actions → New repository secret**.
+3. Tag and push:
 
 ```bash
 git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
-The `Release` workflow builds binaries for Linux, macOS (x86_64 and arm64) and
-Windows, creates a GitHub release, then publishes the crates in dependency
-order.
+The `Release` workflow builds binaries and publishes the crates in dependency
+order. The publish job skips safely if the secret is absent.
 
-The publish job skips safely when `CARGO_REGISTRY_TOKEN` is absent. After adding
-the secret, run the workflow manually from the Actions tab or re-run the failed
-job.
+You can also run **Actions → Release → Run workflow** on `main` to publish
+without rebuilding binaries.
 
 ## Manual publish
 
@@ -35,3 +29,33 @@ CARGO_REGISTRY_TOKEN=... ./scripts/publish-crates.sh
 ```
 
 The script skips versions that already exist on crates.io.
+
+## Move to trusted publishing
+
+After the first successful publish:
+
+1. Open each crate on crates.io → **Settings → Trusted Publishing**.
+2. Add a GitHub publisher:
+   - Repository owner: `CamTosh`
+   - Repository name: `cdiff`
+   - Workflow filename: `release.yml`
+   - Environment: leave empty unless you add a GitHub environment.
+3. Update the publish job to use OIDC instead of a long-lived token:
+
+```yaml
+permissions:
+  contents: write
+  id-token: write
+
+# in the publish job
+- uses: rust-lang/crates-io-auth-action@v1
+  id: auth
+- run: ./scripts/publish-crates.sh
+  env:
+    CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+```
+
+4. Delete the `CARGO_REGISTRY_TOKEN` secret.
+
+See <https://crates.io/docs/trusted-publishing> for the current crates.io
+requirements.
