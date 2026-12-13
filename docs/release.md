@@ -12,8 +12,8 @@ The first release therefore needs a one-time API token.
 3. Tag and push:
 
 ```bash
-git tag -a v0.1.0 -m "v0.1.0"
-git push origin v0.1.0
+git tag -a v0.2.0 -m "v0.2.0"
+git push origin v0.2.0
 ```
 
 Assets are named `<bin>-<target>.tar.gz` (for example
@@ -22,7 +22,7 @@ names from the latest or a pinned release, so keep the naming stable:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CamTosh/cdiff/main/scripts/install.sh | sh
-VERSION=v0.1.0 ./scripts/install.sh --bin all
+VERSION=v0.2.0 ./scripts/install.sh --bin all
 ```
 
 The `Release` workflow builds binaries and publishes the crates in dependency
@@ -47,7 +47,7 @@ a runner image was retired), dispatch the workflow manually:
 
 1. **Actions → Release → Run workflow** on `main`;
 2. set `release_tag` to the existing tag as a full ref, e.g.
-   `refs/tags/v0.1.0`;
+   `refs/tags/v0.2.0`;
 3. run it. The binaries are built from that tag and attached to its release;
    the crates.io step skips versions that already exist.
 

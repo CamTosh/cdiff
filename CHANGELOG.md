@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — schema 1.2
+## 0.2.0 — 2026-12-13
 
 Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 
