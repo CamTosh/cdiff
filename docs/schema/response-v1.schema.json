@@ -1,0 +1,426 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cdiff.dev/schema/response-v1.schema.json",
+  "title": "cdiff response v1",
+  "description": "Response returned by `cdiff rpc` and POST /v1/diff.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "engine",
+    "language",
+    "mode",
+    "changes",
+    "file_changes",
+    "dependency_changes",
+    "summary",
+    "stats",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Major.minor schema version. Minor versions are additive."
+    },
+    "engine": {
+      "$ref": "#/$defs/engine"
+    },
+    "language": {
+      "enum": [
+        "typescript",
+        "tsx",
+        "python",
+        "go",
+        "mixed"
+      ],
+      "description": "Language of the comparison, or `mixed` for a multi-language repository."
+    },
+    "mode": {
+      "enum": [
+        "fast",
+        "deep"
+      ],
+      "description": "Effective mode used for this response."
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/change"
+      },
+      "description": "Symbol-level changes. This is what `stats.semantic_changes` counts."
+    },
+    "file_changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fileChange"
+      },
+      "description": "File-level additions, removals and moves, collapsed so child symbols are not repeated."
+    },
+    "dependency_changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dependencyChange"
+      },
+      "description": "Imports added or removed. Path-only updates caused by a file move are suppressed."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Stable English summary for logs. UIs should localize from the structured fields."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$",
+      "description": "Commit SHA, present only when the compared range contains exactly one commit."
+    },
+    "stats": {
+      "$ref": "#/$defs/stats"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    }
+  },
+  "$defs": {
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "grammars"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "const": "cdiff"
+        },
+        "version": {
+          "type": "string"
+        },
+        "grammars": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Grammar name to version, for reproducibility."
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "symbol_kind",
+        "name",
+        "old",
+        "new",
+        "confidence",
+        "evidence",
+        "attributes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable identifier within this response."
+        },
+        "type": {
+          "enum": [
+            "add",
+            "remove",
+            "rename",
+            "move",
+            "modify"
+          ]
+        },
+        "symbol_kind": {
+          "enum": [
+            "function",
+            "method",
+            "class",
+            "interface",
+            "type_alias",
+            "struct",
+            "enum",
+            "const",
+            "var",
+            "module",
+            "field"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name in the new version when present, otherwise the old name."
+        },
+        "old": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "confidence_bucket": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ],
+          "description": "Calibrated bucket derived from confidence. Optional."
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Stable reasons for the match, for example body_hash_equal or different_file."
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Type-specific details. Known keys include aspects, breaking, renamed_from, signature, propagated_references."
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "qualified_name",
+        "range"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Repository-relative or provided virtual path."
+        },
+        "qualified_name": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        }
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_line",
+        "start_column",
+        "end_line",
+        "end_column"
+      ],
+      "properties": {
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start_column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Exclusive. Lines and columns are 1-based."
+        }
+      }
+    },
+    "fileChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "old_path",
+        "new_path",
+        "confidence"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "add",
+            "remove",
+            "rename",
+            "move"
+          ]
+        },
+        "old_path": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_path": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "dependencyChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "added",
+        "removed"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files_changed",
+        "lines_changed",
+        "diff_hunks",
+        "semantic_changes",
+        "latency_ms"
+      ],
+      "properties": {
+        "files_changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_changed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Added plus removed lines from the textual diff."
+        },
+        "diff_hunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "semantic_changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "len(changes), excluding file and dependency changes."
+        },
+        "latency_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Engine latency, excluding network."
+        },
+        "timings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "load_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "parse_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "match_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "render_ms": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "cache": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hit": {
+              "type": "boolean"
+            },
+            "entries": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "For example parse_degraded, file_skipped, unexplained_change, shallow_clone."
+        },
+        "message": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

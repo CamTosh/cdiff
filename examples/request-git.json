@@ -1,0 +1,15 @@
+{
+  "source": {
+    "type": "git",
+    "repo": ".",
+    "from": "origin/main",
+    "to": "HEAD",
+    "merge_base": true
+  },
+  "options": {
+    "mode": "fast",
+    "min_confidence": 0.7,
+    "include": ["src/**"],
+    "exclude": ["**/*.test.ts", "**/*.spec.ts"]
+  }
+}

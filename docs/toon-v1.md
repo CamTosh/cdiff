@@ -1,0 +1,78 @@
+# cdiff TOON view v1
+
+`--format toon` (alias `--format agent`) is a **compact projection** of the
+semantic diff for LLM prompts. It is not the canonical contract: use
+`--format json` when you need evidence, attributes, timings or lossless data.
+
+The view is intentionally flattened so TOON can use tabular arrays. File paths
+appear once in `files`; change rows refer to numeric file IDs.
+
+## Example
+
+```text
+v: "1.0"
+lang: typescript
+summary: "2 changes, 1 file, 6 lines, 4ms"
+files[1]{id,path}:
+  1,src/api.ts
+changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
+  1,rename,fn,getUser,1,12,1,12,99,B
+  2,modify,fn,login,1,31,1,31,95,B
+renames[1]{n,from,to}:
+  1,fetchUser,getUser
+signatures[1]{n,before,after}:
+  2,"login(email: string): Promise<Session>","login(email: string, remember: boolean): Promise<Session>"
+```
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `v` | TOON view version (`1.0`) |
+| `lang` | `typescript`, `tsx`, `python`, `go` or `mixed` |
+| `summary` | semantic changes, files, changed lines, engine ms |
+| `commit` | short SHA when the range contains exactly one commit |
+| `files` | `id,path`; IDs are local to this response |
+| `changes` | one row per semantic change |
+| `renames` | only when a symbol name changed; `n` matches `changes.n` |
+| `signatures` | only when a signature changed; `n` matches `changes.n` |
+| `file_changes` | file-level add/remove/rename/move |
+| `warnings` | parse/skip warnings |
+
+### `changes`
+
+| Column | Meaning |
+|---|---|
+| `n` | 1-based row number |
+| `type` | `rename`, `move`, `modify`, `add`, `remove` |
+| `kind` | `fn`, `meth`, `class`, `iface`, `type`, `struct`, `enum`, `const`, `var`, `mod`, `field` |
+| `name` | symbol name |
+| `old_file` | file ID before, `0` if absent |
+| `old_line` | start line before, `0` if absent |
+| `new_file` | file ID after, `0` if absent |
+| `new_line` | start line after, `0` if absent |
+| `confidence` | integer percentage (0–100) |
+| `flags` | compact flags below |
+
+### Flags
+
+| Flag | Meaning |
+|---|---|
+| `B` | breaking |
+| `P` | parse degraded |
+| `?` | confidence below 80 |
+| `A` | ambiguous match |
+| `x` | no flag |
+
+Flags are concatenated, e.g. `BP` means breaking + parse degraded.
+
+## Why this is token-efficient
+
+The full JSON contains engine metadata, evidence arrays, attributes, timings and
+nested locations. The TOON view keeps only the decision surface and uses
+tabular rows. On the repository fixtures, the JSON → TOON reduction is about
+61–64% in `cl100k_base` tokens; part of that comes from the compact projection, not
+only from TOON syntax.
+
+Use JSON for tools that need the full contract. Use TOON when an agent needs to
+know **what changed** and then decide which files to open.

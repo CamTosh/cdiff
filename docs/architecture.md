@@ -1,0 +1,122 @@
+# cdiff architecture
+
+The codebase is split by responsibility, not by transport. A frontend must be
+replaceable without touching the semantic engine or git access.
+
+## Layers
+
+```
+sd-cli ─┐
+sd-http ─┼─> sd-engine ─> sd-core
+sd-mcp ─┘        │        └─> sd-lang
+                 └─> sd-git
+
+sd-cli/sd-http/sd-mcp ─> sd-format ─> sd-core
+```
+
+| Crate | Responsibility | Must not contain |
+|---|---|---|
+| `sd-core` | Symbol model, normalization, matching, classification, request/response schema | Git access, CLI parsing, HTTP, MCP |
+| `sd-lang` | Tree-sitter adapters for TypeScript/TSX, Python, Go | Git access, transport |
+| `sd-git` | Git connection: raw diff, `cat-file --batch`, worktree/index reads, commit metadata | Parsing, matching, output formatting |
+| `sd-engine` | Shared orchestration: resolve `DiffRequest`, parse, match, stats, commit | CLI arguments, HTTP, MCP, TOON/JSON rendering |
+| `sd-format` | JSON, TOON and text renderers | Git, parsing, matching |
+| `sd-cli` | CLI arguments, stdout, exit codes | Git logic, parsing, matching |
+| `sd-http` | HTTP params, query/body, content type, gzip, status codes | Git logic, parsing, matching |
+| `sd-mcp` | MCP stdio methods, tool schemas, tool calls | Git logic, parsing, matching |
+
+`sd-engine` is the only orchestrator. Frontends translate their transport into a
+`DiffRequest` and render the resulting `DiffResponse`.
+
+## Request flow
+
+```
+CLI args / HTTP query+body / MCP tool args
+        │
+        ▼
+   DiffRequest
+        │
+        ▼
+   sd-engine::Engine::execute
+        │
+   ┌────┴───────────────┐
+   ▼                    ▼
+inline source       git source
+   │                    │
+   ▼                    ▼
+sd-lang parse       sd-git read
+   └────────┬───────────┘
+            ▼
+   sd-core matcher
+            ▼
+      DiffResponse
+            ▼
+   sd-format renderer
+            ▼
+stdout / HTTP body / MCP content
+```
+
+## Transport matrix
+
+| Capability | CLI | HTTP | MCP |
+|---|---|---|---|
+| Git worktree | `cdiff` | `GET /v1/diff` | `diff_worktree` |
+| Staged/index | `cdiff --staged` | `staged=true` | `diff_worktree` with `staged:true` |
+| Revision range | `cdiff A..B` | `revspec=A..B` | `diff_range` |
+| PR merge base | `cdiff A...B` | `revspec=A...B` | `diff_range` + `merge_base` |
+| Inline files | `--old/--new` | `POST /v1/diff` body | `diff_files` |
+| Path filters | `-- path` | repeated `path` | `paths` array |
+| JSON | default | `format=json` | `format:"json"` |
+| TOON | `--format toon` | `format=toon` | default |
+| Text | `--format text` | `format=text` | `format:"text"` |
+| Gzip | n/a | `Accept-Encoding: gzip` | n/a |
+
+The parameter names are intentionally aligned. The CLI remains the reference
+for local usage; HTTP and MCP are adapters over the same `DiffRequest`.
+
+## Threading
+
+- `sd-engine` uses `rayon` to parse changed git files concurrently.
+- `sd-lang` uses `rayon` for top-level declarations and `rayon::join` for old/new sides.
+- `sd-http` runs on Tokio's multi-thread runtime and wraps `Engine::execute` in
+  `spawn_blocking`; CPU work then uses the rayon pool.
+- `sd-mcp` reads stdio sequentially, but every tool call uses the same
+  rayon-backed engine.
+- `RAYON_NUM_THREADS=1` is the supported switch for single-threaded debugging.
+
+## Error model
+
+`sd-engine::EngineError` carries:
+
+- a stable `code` (`INVALID_REQUEST`, `GIT_ERROR`, `FILE_TOO_LARGE`, ...);
+- a plain-English `message`;
+- an optional `hint`;
+- an HTTP status and a CLI exit code.
+
+The CLI prints:
+
+```
+cdiff: <message>
+hint: <hint>
+```
+
+HTTP returns:
+
+```json
+{"error": {"code": "...", "message": "...", "hint": "..."}}
+```
+
+MCP returns the same message as an `isError: true` tool result.
+
+## Invariants
+
+1. No frontend parses source code or runs git directly.
+2. No formatter knows about git or parsing.
+3. `sd-engine` does not know about clap, axum or MCP.
+4. JSON is the canonical contract; TOON is a compact projection of the same
+   `DiffResponse`.
+5. The JSON request/response schemas live in `sd-core` and are versioned.
+6. A new transport should be a new small crate that builds a `DiffRequest` and
+   calls `Engine::execute`.
+7. A new output format should be added to `sd-format`, not to a frontend.
+8. A new language should be added to `sd-lang`, not to the matcher or frontends.

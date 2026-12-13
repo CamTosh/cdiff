@@ -1,0 +1,246 @@
+{
+  "schema_version": "1.0",
+  "engine": {
+    "name": "cdiff",
+    "version": "0.1.0",
+    "grammars": {
+      "typescript": "0.23",
+      "python": "0.23",
+      "go": "0.23"
+    }
+  },
+  "language": "typescript",
+  "mode": "fast",
+  "changes": [
+    {
+      "id": "chg_7f3a",
+      "type": "rename",
+      "symbol_kind": "function",
+      "name": "getUser",
+      "old": {
+        "file": "src/api.ts",
+        "qualified_name": "fetchUser",
+        "range": {
+          "start_line": 12,
+          "start_column": 1,
+          "end_line": 18,
+          "end_column": 2
+        }
+      },
+      "new": {
+        "file": "src/api.ts",
+        "qualified_name": "getUser",
+        "range": {
+          "start_line": 12,
+          "start_column": 1,
+          "end_line": 18,
+          "end_column": 2
+        }
+      },
+      "confidence": 0.99,
+      "confidence_bucket": "high",
+      "evidence": [
+        "body_hash_equal",
+        "same_file",
+        "same_parent",
+        "name_changed"
+      ],
+      "attributes": {
+        "renamed_from": "fetchUser"
+      }
+    },
+    {
+      "id": "chg_4c1d",
+      "type": "modify",
+      "symbol_kind": "function",
+      "name": "login",
+      "old": {
+        "file": "src/api.ts",
+        "qualified_name": "login",
+        "range": {
+          "start_line": 31,
+          "start_column": 1,
+          "end_line": 40,
+          "end_column": 2
+        }
+      },
+      "new": {
+        "file": "src/api.ts",
+        "qualified_name": "login",
+        "range": {
+          "start_line": 31,
+          "start_column": 1,
+          "end_line": 42,
+          "end_column": 2
+        }
+      },
+      "confidence": 0.96,
+      "confidence_bucket": "high",
+      "evidence": [
+        "signature_changed",
+        "body_hash_similar",
+        "same_file"
+      ],
+      "attributes": {
+        "aspects": [
+          "signature",
+          "body"
+        ],
+        "breaking": true,
+        "signature": {
+          "before": "login(email: string): Promise<Session>",
+          "after": "login(email: string, remember: boolean): Promise<Session>"
+        }
+      }
+    },
+    {
+      "id": "chg_5b0c",
+      "type": "remove",
+      "symbol_kind": "function",
+      "name": "legacyLogin",
+      "old": {
+        "file": "src/api.ts",
+        "qualified_name": "legacyLogin",
+        "range": {
+          "start_line": 55,
+          "start_column": 1,
+          "end_line": 60,
+          "end_column": 2
+        }
+      },
+      "new": null,
+      "confidence": 1.0,
+      "confidence_bucket": "high",
+      "evidence": [
+        "removed_symbol"
+      ],
+      "attributes": {
+        "breaking": true
+      }
+    },
+    {
+      "id": "chg_91b2",
+      "type": "move",
+      "symbol_kind": "function",
+      "name": "validateEmail",
+      "old": {
+        "file": "src/utils.ts",
+        "qualified_name": "validateEmail",
+        "range": {
+          "start_line": 4,
+          "start_column": 1,
+          "end_line": 9,
+          "end_column": 2
+        }
+      },
+      "new": {
+        "file": "src/auth.ts",
+        "qualified_name": "validateEmail",
+        "range": {
+          "start_line": 8,
+          "start_column": 1,
+          "end_line": 13,
+          "end_column": 2
+        }
+      },
+      "confidence": 0.97,
+      "confidence_bucket": "high",
+      "evidence": [
+        "body_hash_equal",
+        "different_file",
+        "signature_equal"
+      ],
+      "attributes": {}
+    },
+    {
+      "id": "chg_8d6f",
+      "type": "add",
+      "symbol_kind": "function",
+      "name": "refreshSession",
+      "old": null,
+      "new": {
+        "file": "src/auth.ts",
+        "qualified_name": "refreshSession",
+        "range": {
+          "start_line": 15,
+          "start_column": 1,
+          "end_line": 22,
+          "end_column": 2
+        }
+      },
+      "confidence": 1.0,
+      "confidence_bucket": "high",
+      "evidence": [
+        "new_symbol"
+      ],
+      "attributes": {}
+    },
+    {
+      "id": "chg_2a8e",
+      "type": "modify",
+      "symbol_kind": "interface",
+      "name": "Session",
+      "old": {
+        "file": "src/models.ts",
+        "qualified_name": "Session",
+        "range": {
+          "start_line": 3,
+          "start_column": 1,
+          "end_line": 8,
+          "end_column": 2
+        }
+      },
+      "new": {
+        "file": "src/models.ts",
+        "qualified_name": "Session",
+        "range": {
+          "start_line": 3,
+          "start_column": 1,
+          "end_line": 9,
+          "end_column": 2
+        }
+      },
+      "confidence": 0.95,
+      "confidence_bucket": "high",
+      "evidence": [
+        "type_body_changed",
+        "same_file",
+        "same_parent"
+      ],
+      "attributes": {
+        "aspects": [
+          "type"
+        ],
+        "breaking": true
+      }
+    }
+  ],
+  "file_changes": [
+    {
+      "type": "add",
+      "old_path": null,
+      "new_path": "src/auth.ts",
+      "confidence": 1.0,
+      "attributes": {}
+    }
+  ],
+  "dependency_changes": [],
+  "summary": "6 semantic changes across 4 files (412 lines changed)",
+  "stats": {
+    "files_changed": 4,
+    "lines_changed": 412,
+    "diff_hunks": 37,
+    "semantic_changes": 6,
+    "latency_ms": 38,
+    "timings": {
+      "load_ms": 2,
+      "parse_ms": 14,
+      "match_ms": 18,
+      "render_ms": 1
+    },
+    "cache": {
+      "hit": true
+    }
+  },
+  "warnings": []
+}
