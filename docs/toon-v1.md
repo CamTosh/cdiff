@@ -10,7 +10,7 @@ appear once in `files`; change rows refer to numeric file IDs.
 ## Example
 
 ```text
-v: "1.3"
+v: "1.4"
 lang: typescript
 summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
@@ -39,7 +39,7 @@ skipped[1]{path,reason}:
 
 | Field | Meaning |
 |---|---|
-| `v` | TOON view version (`1.3`) |
+| `v` | TOON view version (`1.4`) |
 | `lang` | language name (`typescript`, `python`, `rust`, `cpp`, `csharp`, …) or `mixed` |
 | `summary` | semantic changes, container changes, file changes, parsed/total files, changed lines, engine ms, unparsed count |
 | `risk` | `low`, `medium` or `high` |
@@ -48,17 +48,18 @@ skipped[1]{path,reason}:
 | `commit` | short SHA when the range contains exactly one commit |
 | `detail` | `manifest`, `summary`, `digest` or `full` |
 | `coverage` | compact parsed/skipped/degraded/generated/manifest counters; see JSON `coverage` |
-| `aggregates` | whole-set totals before paging; present for semantic detail levels |
+| `aggregates` | whole-set totals before paging (`changes`, `files_seen`, `files_with_changes`, `breaking`); present for semantic detail levels |
 | `agg_kind` | one row per symbol kind: `kind,changes,breaking` |
 | `agg_role` | one row per role: `role,changes,breaking` |
-| `agg_group` | primary `--group-by` projection: `key,role,changes,breaking,kinds` |
+| `agg_group` | **`aggregates.groups`** rendered: primary `--group-by` projection with `key,role,changes,breaking,kinds` |
 | `page` | only when paged: returned/total for changes, containers and files, offset, limit and next-page hint |
 | `files` | `id,path`; IDs are local to this response |
 | `changes` | one row per semantic change; `role` is `source`, `test`, `docs`, `migration`, `config`, `generated` or empty when unknown |
 | `container_changes` | only when a container changed; see below |
 | `renames` | only when a symbol name changed; `n` matches `changes.n` |
 | `signatures` | only when a signature changed; `n` matches `changes.n` |
-| `file_changes` | file-level add/remove/rename/move/modify with `add`/`del` counts and a `role` (`source`, `test`, `docs`, `migration`, `config`, `generated`, or empty when unknown); manifest responses list every changed file |
+| `file_changes` | file-level add/remove/rename/move/modify with `add`/`del` counts and a `role` (`source`, `test`, `docs`, `migration`, `config`, `generated`, or empty when unknown) |
+| `manifest_files` | manifest responses only: one `type,path,add,del,role` table. It replaces the `files` + `file_changes` ID tables, so a manifest does not list the same paths twice. |
 | `hunks` | changed-line snippets; `n` matches `changes.n`, ranges are `start-end` |
 | `branches` | preprocessor branch changes; `n` matches `changes.n` |
 | `dependencies` | file-level import changes: `file`, `added`, `removed` joined by `\|` |
@@ -119,7 +120,7 @@ Flags are concatenated, e.g. `BP` means breaking + parse degraded.
 The full JSON contains engine metadata, evidence arrays, attributes, timings and
 nested locations. The TOON view keeps only the decision surface and uses
 tabular rows. On the repository fixtures the compact projection has historically
-measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.3 fields
+measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.4 fields
 (coverage, hunks, impact, aggregates) add detail but stay bounded by `--limit`,
 `--snippet-lines` and `--impact-sites`.
 
@@ -129,7 +130,7 @@ measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.3 fields
 diff, so it has no `changes`/`coverage` tables):
 
 ```text
-v: "1.3"
+v: "1.4"
 symbol: User.fetch
 pattern: fetch
 method: index

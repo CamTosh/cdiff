@@ -40,6 +40,10 @@ struct ToonReport<'a> {
     branches: Vec<BranchRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     file_changes: Vec<FileChangeRow>,
+    /// One table for a manifest: paths plus add/del/role, no duplicate `files`
+    /// and `file_changes` ID tables.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    manifest_files: Vec<ManifestFileRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dependencies: Vec<DependencyRow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -149,6 +153,16 @@ struct FileChangeRow {
     change_type: &'static str,
     from: usize,
     to: usize,
+    add: String,
+    del: String,
+    role: &'static str,
+}
+
+#[derive(Serialize)]
+struct ManifestFileRow<'a> {
+    #[serde(rename = "type")]
+    change_type: &'static str,
+    path: &'a str,
     add: String,
     del: String,
     role: &'static str,
@@ -471,9 +485,10 @@ pub fn render(response: &DiffResponse) -> Result<String> {
     let (aggregates, agg_kind, agg_role, agg_group) = match &response.aggregates {
         Some(aggregates) => (
             Some(format!(
-                "changes={} files={} breaking={} group_by={}{}",
+                "changes={} files_seen={} files_with_changes={} breaking={} group_by={}{}",
                 aggregates.changes,
-                aggregates.files,
+                aggregates.files_seen,
+                aggregates.files_with_changes,
                 aggregates.breaking,
                 aggregates.group_by,
                 if aggregates.groups_truncated {
@@ -621,6 +636,33 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         })
         .collect();
 
+    let manifest_files: Vec<ManifestFileRow<'_>> =
+        if response.detail == sd_core::schema::Detail::Manifest {
+            response
+                .file_changes
+                .iter()
+                .map(|change| ManifestFileRow {
+                    change_type: file_change_code(change.kind),
+                    path: change
+                        .new_path
+                        .as_deref()
+                        .or(change.old_path.as_deref())
+                        .unwrap_or(""),
+                    add: change
+                        .insertions
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    del: change
+                        .deletions
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    role: change.role.map(|role| role.as_str()).unwrap_or(""),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
     let dependencies: Vec<DependencyRow> = response
         .dependency_changes
         .iter()
@@ -710,13 +752,22 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         agg_kind,
         agg_role,
         agg_group,
-        files,
+        files: if response.detail == sd_core::schema::Detail::Manifest {
+            Vec::new()
+        } else {
+            files
+        },
         changes,
         container_changes,
         renames,
         signatures,
         branches,
-        file_changes,
+        file_changes: if response.detail == sd_core::schema::Detail::Manifest {
+            Vec::new()
+        } else {
+            file_changes
+        },
+        manifest_files,
         dependencies,
         hunks,
         impact: impacts,

@@ -13,9 +13,9 @@ categories = ['development-tools']
 [dependencies]
 anyhow.workspace = true
 rayon.workspace = true
-sd-core = { version = "0.3.0", path = "../sd-core" }
-sd-lang = { version = "0.3.0", path = "../sd-lang" }
-sd-git = { version = "0.3.0", path = "../sd-git" }
+sd-core = { version = "0.3.1", path = "../sd-core" }
+sd-lang = { version = "0.3.1", path = "../sd-lang" }
+sd-git = { version = "0.3.1", path = "../sd-git" }
 
 [dev-dependencies]
 serde_json.workspace = true

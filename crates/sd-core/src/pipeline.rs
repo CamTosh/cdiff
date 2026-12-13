@@ -49,7 +49,7 @@ pub fn build_response(
 
     // Aggregates describe the whole filtered set and must be computed before
     // paging or digest projection.
-    let aggregates = compute_aggregates(&changes, options.group_by, 1000);
+    let aggregates = compute_aggregates(&changes, options.group_by, 1000, files_changed);
 
     // Snippets are attached before paging so every page carries its own
     // snippets and the page boundary is independent of the caps.

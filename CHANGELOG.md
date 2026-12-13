@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.1 — 2026-12-13
+
+Follow-up to 0.3.0. `schema_version` is `1.4` (additive over 1.3).
+
+### Changed
+
+- **aggregate file counts are named explicitly.** `aggregates.files_seen` is
+  every changed file (same as `coverage.files_seen`);
+  `aggregates.files_with_changes` is the post-kind/public-filter count.
+  `aggregates.files` is kept as a deprecated 1.3 alias. The primary grouping is
+  **`aggregates.groups`** (there is no top-level `groups`), now documented for
+  tool authors;
+- **manifest TOON has one table.** A `--stat` response emits
+  `manifest_files[type,path,add,del,role]` and omits the duplicate `files[]` and
+  `file_changes[]` ID tables;
+- **`refs --container <Type>`** qualifies an unqualified symbol for any surface
+  (`refs cookie --container Store` is `refs Store.cookie`), so generic names
+  such as `main` can be narrowed when the container is known; HTTP accepts
+  `container=` and MCP accepts `container`;
+- **`--fail-on stale-refs` is deliberately conservative.** It now gates only on
+  unambiguous, non-degraded **renames**. Removing a common field produces real
+  lexical `.name` matches on unrelated objects, and cross-parent moves are
+  paired heuristically, so removals and moves are still reported with impact
+  but do not fail CI. Validated on the real `2426f9a` commit (no false positive)
+  and on a controlled rename (fires as expected).
+
 ## 0.3.0 — 2026-12-13
 
 A reviewer-grade release: honest manifests, generated-file suppression and a

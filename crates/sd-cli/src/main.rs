@@ -231,6 +231,11 @@ struct RefsArgs {
     /// Maximum reference sites reported (0 = unlimited).
     #[arg(long, default_value_t = 20)]
     sites: usize,
+
+    /// Qualify an unqualified symbol with a container, for example
+    /// `--container Store` for `refs cookie`.
+    #[arg(long, value_name = "TYPE")]
+    container: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -489,12 +494,26 @@ fn reject_baseline_conflicts(args: &DiffArgs, comparing: bool) -> Result<(), Cli
 
 fn run_refs(args: RefsArgs) -> Result<(), CliError> {
     let repo = args.repo.as_ref().map(|path| path.display().to_string());
+    let symbol = qualify_ref_symbol(&args.symbol, args.container.as_deref())?;
     let response =
-        Engine::refs(&args.symbol, repo.as_deref(), args.sites).map_err(CliError::from_engine)?;
+        Engine::refs(&symbol, repo.as_deref(), args.sites).map_err(CliError::from_engine)?;
     let rendered = render_refs(&response, args.format.into(), args.pretty).map_err(|error| {
         CliError::new(format!("failed to render output: {error:#}")).with_code(4)
     })?;
     write_stdout(&rendered)
+}
+
+fn qualify_ref_symbol(symbol: &str, container: Option<&str>) -> Result<String, CliError> {
+    let Some(container) = container.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(symbol.to_string());
+    };
+    if symbol.contains('.') {
+        return Err(CliError::new(
+            "--container cannot be combined with an already-qualified symbol",
+        )
+        .with_hint("Use either `refs Type.member` or `refs member --container Type`."));
+    }
+    Ok(format!("{container}.{symbol}"))
 }
 
 fn finish_response(
@@ -539,10 +558,25 @@ fn finish_response(
                 || response.coverage.files_degraded > 0
         }
         Some(FailOn::StaleRefs) => response.changes.iter().any(|change| {
-            change.impact.as_ref().is_some_and(|impact| {
-                impact.kind == sd_core::schema::ImpactKind::StaleReferences
-                    && impact.status == sd_core::schema::ImpactStatus::ReferencesFound
-            })
+            // Keep the hard gate conservative: renames only. Removals of
+            // common fields produce lexical `.name` matches on unrelated
+            // objects (`result`, `cookie`), and cross-parent moves are paired
+            // heuristically (`fieldId -> name` in a removed interface). Both
+            // are reported with impact but do not fail CI.
+            change.kind == sd_core::schema::ChangeType::Rename
+                && !change
+                    .attributes
+                    .get("ambiguous")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false)
+                && !change
+                    .evidence
+                    .iter()
+                    .any(|evidence| evidence == "parse_degraded")
+                && change.impact.as_ref().is_some_and(|impact| {
+                    impact.kind == sd_core::schema::ImpactKind::StaleReferences
+                        && impact.status == sd_core::schema::ImpactStatus::ReferencesFound
+                })
         }),
         None => false,
     };

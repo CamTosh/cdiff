@@ -96,9 +96,10 @@ pub fn render(response: &DiffResponse) -> String {
     if let Some(aggregates) = &response.aggregates {
         let _ = writeln!(
             out,
-            "aggregate changes={} files={} breaking={} group_by={}{}",
+            "aggregate changes={} files_seen={} files_with_changes={} breaking={} group_by={}{}",
             aggregates.changes,
-            aggregates.files,
+            aggregates.files_seen,
+            aggregates.files_with_changes,
             aggregates.breaking,
             aggregates.group_by,
             if aggregates.groups_truncated {

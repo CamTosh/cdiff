@@ -226,7 +226,15 @@ fn digest_kind_generated_and_manifest_coverage_are_honest() {
     assert!(digest.get("pagination").is_none());
     let aggregates = &digest["aggregates"];
     assert!(aggregates["changes"].as_u64().unwrap() >= 3);
-    assert_eq!(aggregates["files"], 1, "lockfile is generated and skipped");
+    assert_eq!(
+        aggregates["files_with_changes"], 1,
+        "lockfile is generated and skipped"
+    );
+    assert_eq!(
+        aggregates["files_seen"], 2,
+        "both changed files were seen; one produced no semantic change"
+    );
+    assert_eq!(aggregates["files"], 1, "deprecated alias still matches");
     let kinds: Vec<&str> = aggregates["by_kind"]
         .as_array()
         .unwrap()
@@ -393,4 +401,37 @@ fn fail_on_stale_refs_gates_on_unupdated_references() {
         "json",
     ]);
     assert_eq!(no_impact.status.code(), Some(2));
+}
+
+#[test]
+fn refs_container_qualifies_an_unqualified_symbol() {
+    let Some(repo) = setup() else {
+        return;
+    };
+    let repo_arg = repo.path.display().to_string();
+    let output = cdiff(&[
+        "refs",
+        "fetchUser",
+        "--repo",
+        &repo_arg,
+        "--container",
+        "User",
+        "--format",
+        "json",
+    ]);
+    let value = parsed(&output);
+    assert_eq!(value["symbol"], "User.fetchUser");
+    assert_eq!(value["pattern"], "fetchUser");
+
+    let qualified = cdiff(&[
+        "refs",
+        "User.fetchUser",
+        "--repo",
+        &repo_arg,
+        "--container",
+        "User",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(qualified.status.code(), Some(2));
 }

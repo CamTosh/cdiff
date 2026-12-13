@@ -190,6 +190,7 @@ fn tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "symbol": {"type": "string", "description": "Symbol to look up, for example getUser or User.fetch."},
+                    "container": {"type": "string", "description": "Qualify an unqualified symbol, for example container=Store for symbol=cookie."},
                     "repo": {"type": "string", "description": "Repository path (default .)."},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "sites": {"type": "integer", "minimum": 0, "default": 20, "description": "Maximum reported sites; 0 means unlimited."}
@@ -282,7 +283,20 @@ fn call_tool(params: &Value) -> Result<Value, String> {
 }
 
 fn call_references(arguments: &Value) -> Result<Value, String> {
-    let symbol = required_string(arguments, "symbol").map_err(tool_error)?;
+    let mut symbol = required_string(arguments, "symbol").map_err(tool_error)?;
+    if let Some(container) = arguments
+        .get("container")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|container| !container.is_empty())
+    {
+        if symbol.contains('.') {
+            return Err(
+                "container cannot be combined with an already-qualified symbol".to_string(),
+            );
+        }
+        symbol = format!("{container}.{symbol}");
+    }
     let repo = arguments.get("repo").and_then(|value| value.as_str());
     let sites = arguments
         .get("sites")

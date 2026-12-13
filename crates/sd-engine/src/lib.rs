@@ -538,8 +538,12 @@ impl Engine {
         if options.public_only {
             retain_public(&mut result.changes, &mut result.container_changes);
         }
-        let aggregates =
-            sd_core::schema::compute_aggregates(&result.changes, options.group_by, 1000);
+        let aggregates = sd_core::schema::compute_aggregates(
+            &result.changes,
+            options.group_by,
+            1000,
+            git_diff.pairs.len(),
+        );
         let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
         // Attach hunks while the sources are still owned by `git_diff`.

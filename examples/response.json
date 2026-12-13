@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.3",
+  "schema_version": "1.4",
   "engine": {
     "name": "cdiff",
     "version": "0.1.0",

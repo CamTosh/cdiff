@@ -15,7 +15,7 @@
   including untracked files in a worktree comparison. A no-change result is
   always qualified by parsed/unparsed counts; read `coverage` and `detail`
   before trusting a negative.
-- **Stable**: JSON is the contract, schema `1.3` is additive over `1.2`.
+- **Stable**: JSON is the contract, schema `1.4` is additive over `1.3`.
   TOON is the token-efficient projection of the same data.
 - **Fast**: one process, no daemon, no state, no Rust at runtime.
 
@@ -68,7 +68,7 @@ and `references`. `diff_manifest` is the cheap first call; `references` answers
 "who uses this symbol?" before editing. The diff tools default to TOON and
 accept `detail`, `impact`, `limit`, `offset`, `snippets`, `public_only`, `kind`,
 `exclude_kind`, `include_generated` and `group_by`; `references` accepts
-`symbol`, `repo`, `sites` and `format`. Its JSON payload is
+`symbol`, `container`, `repo`, `sites` and `format`. Its JSON payload is
 [refs-v1.schema.json](schema/refs-v1.schema.json); it is not a `DiffResponse`.
 
 ### 2. Agent instructions
@@ -81,7 +81,9 @@ instructions) so the tool is the obvious choice before `git diff`:
 
 - Before editing a symbol: `cdiff refs <symbol> --format toon`. Sites are
   classified `code`, `comment`, `string` or `doc`; it is a name scan, not a
-  type-checked call graph.
+  type-checked call graph. If you know the container, `cdiff refs <member>
+  --container <Type>` qualifies it (`--container Store` = `Store.member`) and
+  avoids whole-tree noise for generic names.
 - Before editing in a dirty worktree: `BASE=$(cdiff --baseline)`. It writes a
   tree object without touching refs or the index; later `cdiff --baseline
   "$BASE"` shows only your edits, untracked files included.
@@ -107,10 +109,14 @@ instructions) so the tool is the obvious choice before `git diff`:
 - Member references are qualified. For `Store.cookie`, the scan counts
   `Store.cookie`, member access (`.cookie`, `?.cookie`, `Type::cookie`,
   `->cookie`) and bare mentions in the declaring file; same-named locals in
-  other files do not count. Top-level names still use the whole-tree scan.
+  other files do not count. For `refs`, bare names count in files that mention
+  the container. Top-level names still use the whole-tree scan.
 - Use `--fail-on breaking` in CI to fail on breaking public changes;
-  `--fail-on unparsed` also fails on unparsed or degraded source, and
-  `--fail-on stale-refs` fails when a rename/removal still has references.
+  `--fail-on unparsed` also fails on unparsed or degraded source.
+  `--fail-on stale-refs` is conservative: it fails only for an unambiguous
+  **rename** whose old name still has references. Removals, moves and ambiguous
+  matches are reported but do not gate; residual `.name` matches can be
+  unrelated members, so review `sites` before treating it as proof.
 ```
 
 ### 3. Alias (optional)
@@ -133,6 +139,7 @@ cdiff --base origin/main --format toon
 
 # Before editing: who uses this symbol?
 cdiff refs getUser --format toon
+cdiff refs cookie --container Store --format toon
 
 # In a dirty worktree: record a baseline, then diff only your edits
 BASE=$(cdiff --baseline)
@@ -165,7 +172,7 @@ cdiff --old before.ts --new after.ts --language typescript
 | `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references`, `code_references`, `text_references` and capped `sites`. `method` is `index` (default) or `text_scan` (`--impact repo`); indexed sites are classified `code`, `comment`, `string` or `doc`. |
 | `changes[].role`, `file_changes[].role` | `source`, `test`, `docs`, `migration`, `config` or `generated` (path heuristic), so a docs-only or migration-only change is explicit. |
 | `coverage` | `files_seen`, `files_parsed`, `files_skipped`, `files_degraded`, `generated_files`, bounded `skipped[]` with reasons, the applied `scope`, `excluded_files` plus a bounded `excluded[]` path list, `manifest_only`, `manifest_only_files`, and the impact search scope. |
-| `aggregates` | Whole-set totals computed before paging: `changes`, `files`, `breaking`, `by_role`, `by_kind` and `groups` (the primary `--group-by file\|role\|kind` projection, with per-group kind counts). Use it to reason about a paged or digest response without fetching every row. |
+| `aggregates` | Whole-set totals computed before paging: `changes`, `files_seen`, `files_with_changes`, `breaking`, `by_role`, `by_kind` and `groups`. `files_seen` is every changed file; `files_with_changes` is the post-filter count; `files` is a deprecated alias for it. The primary projection is **`aggregates.groups`** (selected by `--group-by file\|role\|kind`, with per-group kind counts) — there is no top-level `groups`. |
 | `pagination` | Present when `changes`, `container_changes` or `file_changes` rows were paged: per-collection `total`, `returned`, `has_more`, `next_offset`. `pagination.files` counts `file_changes` rows, not every changed file; `coverage.files_seen` is the full changed-file count. |
 | `stats` | Files parsed/skipped, insertions/deletions, per-phase timings. |
 | `risk` | Evidence list. `unparsed_changed_files` and `path_scope_excluded_files` mean the negative is incomplete. |

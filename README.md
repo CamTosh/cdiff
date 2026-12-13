@@ -341,7 +341,7 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 253 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 49-case real fixture corpus, 71 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- 255 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 49-case real fixture corpus, 71 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
 - changed-hunk, snippet-cap, pagination, impact-check, honest-coverage, baseline and pre-edit-reference tests, plus document-format (JSON/YAML/TOML/Markdown/SQL/Prisma) tests, including an end-to-end throwaway-git-repository contract test;
 - C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
@@ -440,14 +440,18 @@ one-shot lexical index as `--impact indexed`, but on its own:
 ```bash
 cdiff refs getUser --format toon
 cdiff refs User.fetch --format json --sites 50
+cdiff refs cookie --container Store --format toon   # same as `refs Store.cookie`
 ```
 
 Sites are classified `code`, `comment`, `string` or `doc`, and the response
 reports `code_references` and `text_references` separately. It is a name-level
 scan, not a type-checked call graph. Member names are qualified: for
 `Store.cookie` the scan counts `Store.cookie`, member access (`.cookie`,
-`?.cookie`, `Type::cookie`, `->cookie`) and bare mentions in the declaring
-file, so same-named locals elsewhere do not inflate the count.
+`?.cookie`, `Type::cookie`, `->cookie`) and bare mentions in files that mention
+`Store`, so same-named locals elsewhere do not inflate the count. An
+unqualified name such as `main` still scans the whole tree; use
+`--container <Type>` (HTTP `container=`, MCP `container`) when the member’s
+container is known.
 
 ## Risk and filtering
 
@@ -491,11 +495,17 @@ cdiff <range> --detail digest --exclude-kind field --impact off
 `--detail digest` still parses and matches the whole set, then returns
 `changes: []` plus `aggregates`:
 
-- `aggregates.changes`, `.files`, `.breaking` are whole-set totals;
-- `by_kind` and `by_role` break the set down without paging;
-- `groups` is the primary breakdown selected by `--group-by file|role|kind`
-  (default `file`), with per-group kind counts. Groups are bounded (1000) and
-  truncation is reported.
+- `aggregates.changes`, `.files_seen`, `.files_with_changes` and `.breaking`
+  are whole-set totals. `files_seen` counts every changed file (same as
+  `coverage.files_seen`); `files_with_changes` counts only files with a change
+  after the kind/public filters. `aggregates.files` remains as a deprecated
+  schema-1.3 alias for `files_with_changes`;
+- `aggregates.by_kind` and `aggregates.by_role` break the set down without
+  paging. They are siblings of `groups`, not fields inside it;
+- `aggregates.groups` is the primary breakdown selected by
+  `--group-by file|role|kind` (default `file`), with per-group kind counts.
+  There is no top-level `groups` object: tool authors must read
+  `aggregates.groups`. Groups are bounded (1000) and truncation is reported.
 
 `--kind function,const` and `--exclude-kind field` filter the matched set (and
 therefore the aggregates) before paging; HTTP and MCP accept `kind`,
@@ -568,12 +578,16 @@ cdiff --format json --from HEAD~10 --to HEAD
   `attributes.direction: up|down` and `attributes.migration: {name, direction}`.
 - `--fail-on changes|breaking|unparsed|stale-refs` makes CI exit 1 after
   printing the response when the condition matches. Generated skips do not
-  count as unparsed.
+  count as unparsed. `stale-refs` is deliberately conservative: it gates on
+  unambiguous **renames** only. Removals, cross-parent moves and ambiguous
+  matches are still reported with impact, but they do not fail CI because
+  lexical `.name` matches can point at unrelated same-named members. Review
+  the `sites` before treating the gate as proof.
 
 Example TOON output (trimmed):
 
 ```text
-v: "1.3"
+v: "1.4"
 lang: typescript
 summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
@@ -652,6 +666,7 @@ curl 'http://127.0.0.1:8787/v1/refs?symbol=getUser&repo=.&format=toon'
 | `--format` | `format` |
 | `--pretty` | `pretty=true` |
 | `cdiff refs <symbol>` | `GET /v1/refs?symbol=...` |
+| `cdiff refs <member> --container <Type>` | `GET /v1/refs?symbol=...&container=...` |
 
 Responses use `application/json`, `text/toon` or `text/plain`. Gzip is
 negotiated with `Accept-Encoding: gzip`. Errors are JSON:

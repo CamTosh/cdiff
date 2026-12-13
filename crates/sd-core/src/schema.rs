@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::model::{ContainerKind, Language, SourceRange, SymbolKind};
 
-pub const SCHEMA_VERSION: &str = "1.3";
+pub const SCHEMA_VERSION: &str = "1.4";
 
 /// How much of the semantic detail the caller asked for.
 ///
@@ -978,7 +978,12 @@ pub struct GroupAggregate {
 pub struct Aggregates {
     /// Semantic changes in the whole filtered set, not just the returned page.
     pub changes: usize,
-    /// Distinct files those changes belong to.
+    /// Every changed file the diff saw. This is `coverage.files_seen`, not the
+    /// number of files that survived a kind/public/generated filter.
+    pub files_seen: usize,
+    /// Distinct files with at least one change after filters.
+    pub files_with_changes: usize,
+    /// Deprecated schema-1.3 alias for `files_with_changes`.
     pub files: usize,
     pub breaking: usize,
     pub group_by: &'static str,
@@ -992,7 +997,12 @@ pub struct Aggregates {
 /// Aggregate the full change set before pagination. `max_groups` bounds only
 /// the primary `groups` projection; `by_kind`/`by_role` are bounded by their
 /// small cardinality and always returned whole.
-pub fn compute_aggregates(changes: &[Change], group_by: GroupBy, max_groups: usize) -> Aggregates {
+pub fn compute_aggregates(
+    changes: &[Change],
+    group_by: GroupBy,
+    max_groups: usize,
+    files_seen: usize,
+) -> Aggregates {
     let mut by_kind: BTreeMap<SymbolKind, (usize, usize)> = BTreeMap::new();
     let mut by_role: BTreeMap<FileRole, (usize, usize)> = BTreeMap::new();
     let mut files: BTreeMap<String, FileAggregateState> = BTreeMap::new();
@@ -1113,6 +1123,8 @@ pub fn compute_aggregates(changes: &[Change], group_by: GroupBy, max_groups: usi
     }
     Aggregates {
         changes: changes.len(),
+        files_seen,
+        files_with_changes: distinct_files,
         files: distinct_files,
         breaking: breaking_total,
         group_by: group_by.as_str(),

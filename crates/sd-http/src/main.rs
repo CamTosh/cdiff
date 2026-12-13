@@ -122,6 +122,7 @@ async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Res
 struct RefsQuery {
     repo: Option<String>,
     symbol: Option<String>,
+    container: Option<String>,
     format: Option<String>,
     pretty: Option<bool>,
     sites: Option<usize>,
@@ -131,7 +132,7 @@ async fn get_refs(query: Result<Query<RefsQuery>, QueryRejection>) -> Result<Res
     let Query(query) = query.map_err(|error| {
         ApiError(EngineError::invalid(
             error.body_text(),
-            "Use query parameters such as symbol, repo, format, pretty and sites.",
+            "Use query parameters such as symbol, container, repo, format, pretty and sites.",
         ))
     })?;
     let symbol = query.symbol.clone().ok_or_else(|| {
@@ -140,6 +141,21 @@ async fn get_refs(query: Result<Query<RefsQuery>, QueryRejection>) -> Result<Res
             "Try GET /v1/refs?symbol=getUser&repo=.",
         ))
     })?;
+    let symbol = match query
+        .container
+        .as_deref()
+        .map(str::trim)
+        .filter(|container| !container.is_empty())
+    {
+        Some(_) if symbol.contains('.') => {
+            return Err(ApiError(EngineError::invalid(
+                "--container cannot be combined with an already-qualified symbol",
+                "Use either symbol=Type.member or symbol=member&container=Type.",
+            )))
+        }
+        Some(container) => format!("{container}.{symbol}"),
+        None => symbol,
+    };
     let format = parse_format(query.format.as_deref())?;
     let repo = query.repo.clone();
     let sites = query.sites.unwrap_or(20);

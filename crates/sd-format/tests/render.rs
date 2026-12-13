@@ -235,7 +235,7 @@ fn text_exposes_hunks_and_impact_sites() {
 fn refs_render_in_json_toon_and_text() {
     use sd_core::schema::{ImpactSite, ImpactStatus, ReferenceKind, RefsResponse};
     let response = RefsResponse {
-        schema_version: "1.3".to_string(),
+        schema_version: "1.4".to_string(),
         symbol: "User.fetch".to_string(),
         pattern: "fetch".to_string(),
         method: "index",
@@ -309,4 +309,56 @@ fn file_roles_render_in_file_rows() {
     assert!(toon.contains(",test"), "{toon}");
     let text = render(&response, Format::Text, false).unwrap();
     assert!(text.contains("[test]"), "{text}");
+}
+
+#[test]
+fn manifest_toon_uses_one_file_table() {
+    use sd_core::schema::{Coverage, FileChange, FileChangeType, FileRole};
+    let changes = vec![
+        FileChange {
+            kind: FileChangeType::Modify,
+            old_path: None,
+            new_path: Some("src/api.ts".to_string()),
+            confidence: 1.0,
+            attributes: Default::default(),
+            insertions: Some(2),
+            deletions: Some(1),
+            role: Some(FileRole::Source),
+        },
+        FileChange {
+            kind: FileChangeType::Add,
+            old_path: None,
+            new_path: Some("src/new.ts".to_string()),
+            confidence: 1.0,
+            attributes: Default::default(),
+            insertions: Some(5),
+            deletions: Some(0),
+            role: Some(FileRole::Source),
+        },
+    ];
+    let response = DiffResponse::new(
+        Language::TypeScript,
+        EffectiveMode::Fast,
+        Vec::new(),
+        Vec::new(),
+        changes,
+        Vec::new(),
+        Stats::default(),
+        Vec::new(),
+    )
+    .as_manifest(Coverage {
+        files_seen: 2,
+        ..Default::default()
+    });
+    let toon = render(&response, Format::Toon, false).unwrap();
+    assert!(
+        toon.contains("manifest_files[2]{type,path,add,del,role}"),
+        "{toon}"
+    );
+    assert!(!toon.contains("file_changes["), "{toon}");
+    assert!(
+        !toon.lines().any(|line| line.starts_with("files[")),
+        "{toon}"
+    );
+    assert!(toon.contains("modify,src/api.ts"), "{toon}");
 }
