@@ -2,47 +2,47 @@ use serde::{Deserialize, Serialize};
 
 pub type Hash = [u8; 32];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    TypeScript,
-    JavaScript,
-    Tsx,
-    Python,
-    Go,
-    Rust,
-    Php,
-    C,
-    Cpp,
-    Zig,
-    Java,
-    CSharp,
-    Swift,
-    Ruby,
-    Bash,
+macro_rules! languages {
+    ($($variant:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum Language {
+            $($variant,)+
+        }
+
+        impl Language {
+            /// Every supported language, generated from the same list as the
+            /// enum and `as_str`, so the three cannot drift apart.
+            pub const ALL: &'static [Language] = &[$(Language::$variant),+];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Language::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+languages! {
+    TypeScript => "typescript",
+    JavaScript => "javascript",
+    Tsx => "tsx",
+    Python => "python",
+    Go => "go",
+    Rust => "rust",
+    Php => "php",
+    C => "c",
+    Cpp => "cpp",
+    Zig => "zig",
+    Java => "java",
+    CSharp => "csharp",
+    Swift => "swift",
+    Ruby => "ruby",
+    Bash => "bash",
 }
 
 impl Language {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Language::TypeScript => "typescript",
-            Language::JavaScript => "javascript",
-            Language::Tsx => "tsx",
-            Language::Python => "python",
-            Language::Go => "go",
-            Language::Rust => "rust",
-            Language::Php => "php",
-            Language::C => "c",
-            Language::Cpp => "cpp",
-            Language::Zig => "zig",
-            Language::Java => "java",
-            Language::CSharp => "csharp",
-            Language::Swift => "swift",
-            Language::Ruby => "ruby",
-            Language::Bash => "bash",
-        }
-    }
-
     pub fn from_extension(path: &str) -> Option<Self> {
         let path = path.to_ascii_lowercase();
         if path.ends_with(".tsx") {
@@ -247,5 +247,63 @@ impl FileUnit {
             parse_quality,
             warnings,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Language;
+    use std::collections::HashSet;
+
+    #[test]
+    fn all_lists_each_language_once() {
+        let mut names = HashSet::new();
+        for &language in Language::ALL {
+            assert!(
+                names.insert(language.as_str()),
+                "duplicate entry for {}",
+                language.as_str()
+            );
+        }
+        assert_eq!(names.len(), Language::ALL.len());
+    }
+
+    #[test]
+    fn every_language_round_trips_through_its_name_and_extension() {
+        let extensions = [
+            (Language::TypeScript, "a.ts"),
+            (Language::JavaScript, "a.js"),
+            (Language::Tsx, "a.tsx"),
+            (Language::Python, "a.py"),
+            (Language::Go, "a.go"),
+            (Language::Rust, "a.rs"),
+            (Language::Php, "a.php"),
+            (Language::C, "a.c"),
+            (Language::Cpp, "a.cpp"),
+            (Language::Zig, "a.zig"),
+            (Language::Java, "a.java"),
+            (Language::CSharp, "a.cs"),
+            (Language::Swift, "a.swift"),
+            (Language::Ruby, "a.rb"),
+            (Language::Bash, "a.sh"),
+        ];
+        assert_eq!(
+            extensions.len(),
+            Language::ALL.len(),
+            "extend this table when adding a language"
+        );
+        for (language, path) in extensions {
+            assert_eq!(language.as_str().parse::<Language>().unwrap(), language);
+            assert_eq!(Language::from_extension(path), Some(language), "{path}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_extensions_prefer_the_specific_language() {
+        assert_eq!(Language::from_extension("a.tsx"), Some(Language::Tsx));
+        assert_eq!(Language::from_extension("a.ts"), Some(Language::TypeScript));
+        assert_eq!(Language::from_extension("a.hpp"), Some(Language::Cpp));
+        assert_eq!(Language::from_extension("a.h"), Some(Language::C));
+        assert_eq!(Language::from_extension("a.unknown"), None);
     }
 }
