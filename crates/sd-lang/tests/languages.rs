@@ -453,3 +453,73 @@ fn public_only_filters_private_changes() {
     assert_eq!(response.counts.breaking, 1);
     assert_eq!(response.risk.level, sd_core::schema::RiskLevel::High);
 }
+
+#[test]
+fn java_overload_rename_does_not_touch_the_other_overload() {
+    let old = sd_lang::parse(
+        Language::Java,
+        "Api.java",
+        "class Api { void save(String v) {} void save(int v) {} }",
+    );
+    let new = sd_lang::parse(
+        Language::Java,
+        "Api.java",
+        "class Api { void store(String v) {} void save(int v) {} }",
+    );
+    let result = diff_units(&old, &new, &Options::default());
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    assert_eq!(result.changes[0].kind, ChangeType::Rename);
+    assert_eq!(result.changes[0].name, "store");
+}
+
+#[test]
+fn malformed_source_is_degraded_and_flagged() {
+    let source = "export function broken( {";
+    let unit = sd_lang::parse(Language::TypeScript, "broken.ts", source);
+    assert_eq!(unit.parse_quality, sd_core::model::ParseQuality::Degraded);
+    let response = sd_core::pipeline::build_response(
+        &unit,
+        &unit,
+        source,
+        source,
+        &Options::default(),
+        Default::default(),
+    );
+    assert!(response
+        .warnings
+        .iter()
+        .any(|warning| warning.code == "parse_degraded"));
+    assert_eq!(response.risk.level, sd_core::schema::RiskLevel::High);
+}
+
+#[test]
+fn python_decorators_do_not_hide_functions() {
+    let old = sd_lang::parse(
+        Language::Python,
+        "api.py",
+        "@cache\ndef fetch():\n    return 1\n",
+    );
+    let new = sd_lang::parse(
+        Language::Python,
+        "api.py",
+        "@cache\ndef get():\n    return 1\n",
+    );
+    let result = diff_units(&old, &new, &Options::default());
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    assert_eq!(result.changes[0].kind, ChangeType::Rename);
+    assert_eq!(result.changes[0].name, "get");
+}
+
+#[test]
+fn c_macros_do_not_hide_normal_functions() {
+    let unit = sd_lang::parse(
+        Language::C,
+        "api.c",
+        "#define ADD(a, b) ((a) + (b))\nint add(int a, int b) { return ADD(a, b); }\n",
+    );
+    assert!(
+        unit.symbols.iter().any(|symbol| symbol.name == "add"),
+        "{:?}",
+        unit.symbols
+    );
+}

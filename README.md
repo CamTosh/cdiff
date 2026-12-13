@@ -185,7 +185,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Correctness
 
-- 48 tests, including formatting-only no-op, cross-file moves, class/type
+- 52 tests, including formatting-only no-op, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
