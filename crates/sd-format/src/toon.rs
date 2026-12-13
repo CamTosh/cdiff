@@ -135,6 +135,8 @@ struct ImpactRow {
     kind: &'static str,
     status: &'static str,
     refs: usize,
+    code: usize,
+    text: usize,
     scope: String,
     sites: String,
     truncated: bool,
@@ -367,6 +369,8 @@ pub fn render(response: &DiffResponse) -> Result<String> {
                     sd_core::schema::ImpactStatus::NotChecked => "unchecked",
                 },
                 refs: impact.references,
+                code: impact.code_references,
+                text: impact.text_references,
                 scope: impact.scope.clone(),
                 sites: impact
                     .sites

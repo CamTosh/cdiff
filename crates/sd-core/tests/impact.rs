@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use sd_core::impact::{attach_impact, mark_not_checked, search_name, ReferenceHit};
+use sd_core::impact::{
+    attach_impact, attach_indexed_impact, mark_not_checked, search_name, ReferenceHit,
+};
 use sd_core::model::{SourceRange, SymbolKind};
 use sd_core::schema::{Change, ChangeType, ImpactKind, ImpactStatus, Location};
 
@@ -53,6 +55,7 @@ fn hit(file: &str, line: u32, text: &str) -> ReferenceHit {
         line,
         column: 1,
         text: text.to_string(),
+        kind: sd_core::schema::ReferenceKind::Code,
     }
 }
 
@@ -196,4 +199,33 @@ fn a_stale_old_name_on_the_new_declaration_line_still_counts() {
     let impact = changes[0].impact.as_ref().unwrap();
     assert_eq!(impact.references, 1, "{:?}", impact.sites);
     assert_eq!(impact.status, ImpactStatus::ReferencesFound);
+}
+
+#[test]
+fn indexed_impact_separates_code_from_comment_and_string_hits() {
+    let mut changes = vec![change(ChangeType::Rename, "getUser", Some("fetchUser"))];
+    let mut code = hit("src/app.ts", 3, "fetchUser(id);");
+    let mut comment = hit("src/app.ts", 4, "// fetchUser is gone");
+    let mut quoted = hit("src/app.ts", 5, "const s = \"fetchUser\";");
+    code.kind = sd_core::schema::ReferenceKind::Code;
+    comment.kind = sd_core::schema::ReferenceKind::Comment;
+    quoted.kind = sd_core::schema::ReferenceKind::String;
+    attach_indexed_impact(
+        &mut changes,
+        &[code, comment, quoted],
+        "repo:worktree",
+        5,
+        false,
+    );
+    let impact = changes[0].impact.as_ref().unwrap();
+    assert_eq!(impact.method, "index");
+    assert_eq!(impact.references, 3);
+    assert_eq!(impact.code_references, 1);
+    assert_eq!(impact.text_references, 2);
+    assert_eq!(impact.sites[0].kind, sd_core::schema::ReferenceKind::Code);
+    assert_eq!(
+        impact.sites[1].kind,
+        sd_core::schema::ReferenceKind::Comment
+    );
+    assert_eq!(impact.sites[2].kind, sd_core::schema::ReferenceKind::String);
 }

@@ -127,7 +127,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -152,7 +152,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -194,7 +194,7 @@ fn tools() -> Vec<Value> {
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
-                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact": {"type": "string", "enum": ["off", "changed", "indexed", "repo"], "default": "repo", "description": "Reference check scope. indexed classifies code vs comment/string references."},
                     "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
@@ -301,11 +301,12 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
         options.impact = match value {
             "off" => ImpactMode::Off,
             "changed" => ImpactMode::Changed,
+            "indexed" | "index" => ImpactMode::Indexed,
             "repo" => ImpactMode::Repo,
             other => {
                 return Err(EngineError::invalid(
                     format!("invalid impact `{other}`"),
-                    "Use impact=off, impact=changed or impact=repo.",
+                    "Use impact=off, impact=changed, impact=indexed or impact=repo.",
                 ))
             }
         };

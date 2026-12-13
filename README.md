@@ -33,7 +33,7 @@ It is useful when:
 - a tool needs a stable JSON contract instead of parsing patch text.
 
 Every response carries changed-line hunks, exact parsed/unparsed coverage and,
-where meaningful, textual reference checks. Output is bounded and paginated so a
+where meaningful, textual or indexed reference checks. Output is bounded and paginated so a
 400-file diff cannot flood an agent's context. See
 [docs/agents.md](docs/agents.md) for the agent integration guide.
 
@@ -158,6 +158,9 @@ cdiff --format toon
 # Check for stale references after a rename, across the whole tree
 cdiff --format toon --impact repo
 
+# Same, but classify code references vs comments/strings
+cdiff --format toon --impact indexed
+
 # Limit scope and report what was excluded
 cdiff --scope src/ --format toon
 
@@ -183,8 +186,8 @@ gives a compact tabular view. Output goes to stdout; diagnostics go to stderr.
    file/class/container moves and propagate renames so callers are not reported
    as modified.
 6. **Attach detail**: changed-line hunks clipped to each symbol, exact
-   parsed/skipped coverage, and textual reference checks for renames, removals
-   and signature changes.
+   parsed/skipped coverage, and textual or lexical-index reference checks for
+   renames, removals and signature changes.
 7. **Bound and format** the result: page changes, cap snippets/sites, then emit
    JSON, TOON or text.
 
@@ -330,7 +333,7 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 215 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 46-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- 219 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 46-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
 - changed-hunk, snippet-cap, pagination, impact-check, honest-coverage and document-format (JSON/YAML/Markdown/SQL) tests, including an end-to-end throwaway-git-repository contract test;
 - C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
@@ -455,9 +458,11 @@ cdiff --format json --from HEAD~10 --to HEAD
   semantic changes always states how many files were parsed and how many were
   not analyzed.
 - Renames, removals and signature changes carry `impact`: a textual check
-  (`method: "text_scan"`) for stale references or call sites, with a scope and
-  capped sites. `status: "no_references_found"` means the text search found
-  none; it is not a type-checker proof.
+  (`method: "text_scan"`) or a lexical whole-repo index (`method: "index"`) for
+  stale references or call sites, with a scope and capped sites. Indexed
+  impact reports `code_references` and `text_references` separately and marks
+  each site `code`, `comment` or `string`. `status: "no_references_found"`
+  means the search found none; it is not a type-checker proof.
 - `--fail-on breaking` makes CI exit 1 after printing the response when a
   public breaking change exists.
 
@@ -477,8 +482,8 @@ changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags
   2,add,const,extra,0,0,3,5,100,x
 hunks[2]{n,old,new,removed,added,truncated}:
   1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
-impact[1]{n,kind,status,refs,scope,sites,truncated}:
-  1,stale,found,1,"repo:HEAD","README.md:2",false
+impact[1]{n,kind,status,refs,code,text,scope,sites,truncated}:
+  1,stale,found,1,0,1,"repo:HEAD","README.md:2",false
 skipped[1]{path,reason}:
   docs.txt,unsupported_language
 ```
@@ -529,7 +534,7 @@ curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
 | `--min-confidence` | `min_confidence` |
 | `--public-only` | `public_only=true` |
 | `--stat` / `--detail` | `detail=manifest\|summary\|full` |
-| `--impact` | `impact=off\|changed\|repo` |
+| `--impact` | `impact=off\|changed\|indexed\|repo` |
 | `--limit` / `--offset` | `limit` / `offset` |
 | `--snippet-lines` / `--max-hunks` | `snippet_lines` / `max_hunks` |
 | `--no-snippets` | `snippets=false` |
@@ -572,9 +577,10 @@ describe the current implementation.
   equivalence.
 - Local scope handling is lightweight: shadowing and forward references are
   heuristics, not compiler guarantees.
-- `deep` and `auto` modes currently resolve to `fast`; whole-repo indexed
-  reference graphs and caching are not implemented. `impact` is a textual scan
-  over the compared tree (`git grep`), not a type-checked reference graph.
+- `deep` and `auto` modes currently resolve to `fast`; there is no persistent
+  reference graph or cache. `--impact indexed` builds a one-shot lexical
+  whole-repo index (code vs comment/string), and the default `repo` mode is a
+  textual `git grep` scan; neither is a type-checked reference graph.
 - JSON/YAML/Markdown/SQL extractors are heuristic line/structure parsers, not
   full language parsers.
 - Dependency changes are line-oriented specifier lists; they are not resolved

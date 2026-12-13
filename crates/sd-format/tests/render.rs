@@ -147,11 +147,14 @@ fn response_with_detail() -> DiffResponse {
             method: "text_scan",
             scope: "repo:worktree".to_string(),
             references: 1,
+            code_references: 0,
+            text_references: 1,
             sites: vec![ImpactSite {
                 file: "README.md".to_string(),
                 line: 2,
                 column: 6,
                 excerpt: "Uses fetchUser.".to_string(),
+                kind: sd_core::schema::ReferenceKind::Comment,
             }],
             truncated: false,
             note: Some("textual scan".to_string()),
@@ -213,7 +216,7 @@ fn text_exposes_hunks_and_impact_sites() {
     assert!(text.contains("-export function fetchUser() {"), "{text}");
     assert!(text.contains("+export function getUser() {"), "{text}");
     assert!(
-        text.contains("1 stale references (repo:worktree)"),
+        text.contains("1 stale references (repo:worktree; code 0, text 1)"),
         "{text}"
     );
     assert!(text.contains("README.md:2"), "{text}");

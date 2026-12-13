@@ -270,8 +270,10 @@ document formats are not part of `LanguageAdapter::capabilities()` or
 `Language::ALL`; they are listed in `Language::DOCUMENTS`.
 
 The `impact` reference check applies to code changes (`stale_references` for
-renames/removals, `call_sites` for signature changes). It is a textual
-`git grep` scan over the compared tree, not an indexed reference graph.
+renames/removals, `call_sites` for signature changes). The default `repo` mode
+is a textual `git grep` scan; `--impact indexed` builds a one-shot lexical
+whole-repo index that classifies each site as `code`, `comment` or `string`.
+Neither is a type-checked or persistent reference graph.
 
 ## Dependencies and imports
 

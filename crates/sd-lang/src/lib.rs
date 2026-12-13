@@ -19,6 +19,7 @@ mod clike;
 mod common;
 mod documents;
 mod imports;
+pub mod references;
 
 use sd_core::model::{FileUnit, Language};
 

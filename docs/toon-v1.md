@@ -29,8 +29,8 @@ renames[1]{n,from,to}:
   1,fetchUser,getUser
 hunks[2]{n,old,new,removed,added,truncated}:
   1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
-impact[1]{n,kind,status,refs,scope,sites,truncated}:
-  1,stale,found,1,"repo:HEAD","README.md:2",false
+impact[1]{n,kind,status,refs,code,text,scope,sites,truncated}:
+  1,stale,found,1,0,1,"repo:HEAD","README.md:2",false
 skipped[1]{path,reason}:
   docs.txt,unsupported_language
 ```
@@ -58,7 +58,7 @@ skipped[1]{path,reason}:
 | `hunks` | changed-line snippets; `n` matches `changes.n`, ranges are `start-end` |
 | `branches` | preprocessor branch changes; `n` matches `changes.n` |
 | `dependencies` | file-level import changes: `file`, `added`, `removed` joined by `\|` |
-| `impact` | reference-check result; `kind` is `stale` or `calls`, `status` is `found`, `none` or `unchecked`, `sites` is `file:line` joined by `\|` |
+| `impact` | reference-check result; `kind` is `stale` or `calls`, `status` is `found`, `none` or `unchecked`, `refs`/`code`/`text` counts, `sites` is `file:line` joined by `\|` |
 | `skipped` | bounded unparsed-file list with machine-readable reasons |
 | `excluded` | bounded list of changed paths removed by `--scope` |
 | `warnings` | parse/skip warnings |

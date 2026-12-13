@@ -40,6 +40,9 @@ impl Detail {
 pub enum ImpactMode {
     Off,
     Changed,
+    /// Whole-repository lexical index: candidates are discovered with
+    /// `git grep`, then classified as code, comment or string.
+    Indexed,
     #[default]
     Repo,
 }
@@ -323,6 +326,10 @@ pub struct Impact {
     /// The searched tree, for example `repo:worktree` or `inline:new`.
     pub scope: String,
     pub references: usize,
+    /// References found outside comments and strings.
+    pub code_references: usize,
+    /// References found in comments or string literals.
+    pub text_references: usize,
     pub sites: Vec<ImpactSite>,
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -335,6 +342,15 @@ pub struct ImpactSite {
     pub line: u32,
     pub column: u32,
     pub excerpt: String,
+    pub kind: ReferenceKind,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferenceKind {
+    Code,
+    Comment,
+    String,
 }
 
 /// Exact parsed/unparsed accounting for one response.
@@ -378,7 +394,11 @@ pub struct Coverage {
 #[derive(Clone, Debug, Serialize)]
 pub struct ImpactScan {
     pub scope: String,
+    pub method: &'static str,
+    /// Candidate files actually lexed.
     pub files_scanned: usize,
+    /// Tracked files considered for candidate discovery.
+    pub files_total: usize,
     pub truncated: bool,
 }
 

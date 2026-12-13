@@ -77,6 +77,10 @@ fn setup() -> TempRepo {
         "import { fetchUser } from \"./api\";\nexport function run() {\n  return fetchUser(\"1\");\n}\n",
     );
     write(&path.join("README.md"), "# App\n\nUses fetchUser.\n");
+    write(
+        &path.join("src/legacy.ts"),
+        "export const legacy = fetchUser(\"1\");\n// fetchUser in a comment\nexport const label = \"fetchUser\";\n",
+    );
     write(&path.join("notes.txt"), "plain text that has no adapter\n");
     git(&path, &["add", "-A"]);
     git(&path, &["commit", "-qm", "base"]);
@@ -171,6 +175,33 @@ fn agent_contract_has_hunks_impact_coverage_manifest_scope_and_pages() {
         .find(|change| change.symbol_kind == sd_core::model::SymbolKind::Module)
         .expect("markdown section change");
     assert_eq!(markdown.name, "App");
+
+    // Indexed impact classifies code vs comment/string hits. `src/legacy.ts`
+    // is unchanged, so this is a whole-repo reference, not a changed-file one.
+    let indexed = Engine::execute(request(
+        &repo.path,
+        Options {
+            impact: ImpactMode::Indexed,
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+    let indexed_impact = indexed
+        .changes
+        .iter()
+        .find(|change| change.kind == sd_core::schema::ChangeType::Rename)
+        .and_then(|change| change.impact.as_ref())
+        .expect("indexed impact");
+    assert_eq!(indexed_impact.method, "index");
+    assert!(indexed_impact.code_references >= 1, "{indexed_impact:?}");
+    assert!(indexed_impact.text_references >= 2, "{indexed_impact:?}");
+    assert!(indexed_impact
+        .sites
+        .iter()
+        .any(|site| site.kind == sd_core::schema::ReferenceKind::Code));
+    let scan = indexed.coverage.impact_scan.as_ref().unwrap();
+    assert_eq!(scan.method, "index");
+    assert!(scan.files_total >= scan.files_scanned);
 
     // `detail: summary` keeps the semantic changes but drops snippets and
     // reference checks, so an agent can choose the payload size deliberately.

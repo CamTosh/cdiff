@@ -564,6 +564,12 @@ pub struct GrepResult {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ReadFiles {
+    pub files: Vec<(String, String)>,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct GrepHit {
     pub file: String,
@@ -786,6 +792,52 @@ impl GitRepo {
             files_scanned,
             truncated,
         })
+    }
+
+    /// Read the given files from the worktree, index or revision.
+    ///
+    /// Used by indexed impact checks to lex candidate files; the caller bounds
+    /// the candidate list. Non-UTF-8 and missing files are skipped.
+    pub fn read_text_files(&self, paths: &[String], side: &GrepSide) -> Result<ReadFiles> {
+        let mut out = ReadFiles::default();
+        let mut total_bytes = 0usize;
+        let mut cat = None;
+        for path in paths {
+            if total_bytes > 64 * 1024 * 1024 {
+                out.truncated = true;
+                break;
+            }
+            let source = match side {
+                GrepSide::Worktree => {
+                    let full = self.path.join(path);
+                    if fs::metadata(&full)
+                        .map(|m| m.len() > 8 * 1024 * 1024)
+                        .unwrap_or(true)
+                    {
+                        out.truncated = true;
+                        continue;
+                    }
+                    read_worktree(&self.path, path)?
+                }
+                GrepSide::Index | GrepSide::Revision(_) => {
+                    if cat.is_none() {
+                        cat = Some(CatFile::new(&self.path)?);
+                    }
+                    let spec = match side {
+                        GrepSide::Index => format!(":{path}"),
+                        GrepSide::Revision(rev) => format!("{rev}:{path}"),
+                        GrepSide::Worktree => unreachable!(),
+                    };
+                    let bytes = cat.as_mut().unwrap().read_blob(&spec)?;
+                    total_bytes += bytes.len();
+                    String::from_utf8(bytes).ok()
+                }
+            };
+            if let Some(source) = source {
+                out.files.push((path.clone(), source));
+            }
+        }
+        Ok(out)
     }
 
     fn count_files(&self, side: &GrepSide) -> Result<usize> {

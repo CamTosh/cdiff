@@ -6,7 +6,9 @@ use std::time::Instant;
 use rayon::prelude::*;
 use sd_core::dependencies;
 use sd_core::detail::{attach_hunks, paginate, HunkSource};
-use sd_core::impact::{attach_impact, column_of, mark_not_checked, search_name, ReferenceHit};
+use sd_core::impact::{
+    attach_impact, attach_indexed_impact, column_of, mark_not_checked, search_name, ReferenceHit,
+};
 use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
 use sd_core::model::{Container, Language, ParseQuality, Symbol};
 use sd_core::pipeline::{build_response, line_stats_full, InputTimings};
@@ -388,7 +390,7 @@ impl Engine {
             },
         );
         response.detail = options.detail;
-        apply_inline_impact(&mut response, new_source, &new_path, options);
+        apply_inline_impact(&mut response, new_source, &new_path, options, language);
         response.pagination = paginate(&mut response, options);
         Ok(response)
     }
@@ -901,6 +903,7 @@ fn apply_inline_impact(
     new_source: &str,
     new_path: &str,
     options: &Options,
+    language: Language,
 ) {
     if options.detail != Detail::Full {
         return;
@@ -914,6 +917,33 @@ fn apply_inline_impact(
     }
     let patterns = impact_patterns(&response.changes);
     if patterns.is_empty() {
+        return;
+    }
+    if options.impact == ImpactMode::Indexed {
+        let hits: Vec<ReferenceHit> = sd_lang::references::scan(language, new_source, &patterns)
+            .into_iter()
+            .map(|hit| ReferenceHit {
+                file: new_path.to_string(),
+                line: hit.line,
+                column: hit.column,
+                text: hit.text,
+                kind: hit.kind,
+            })
+            .collect();
+        attach_indexed_impact(
+            &mut response.changes,
+            &hits,
+            "inline:new",
+            options.impact_sites,
+            false,
+        );
+        response.coverage.impact_scan = Some(sd_core::schema::ImpactScan {
+            scope: "inline:new".to_string(),
+            method: "index",
+            files_scanned: 1,
+            files_total: 1,
+            truncated: false,
+        });
         return;
     }
     let file = response
@@ -932,6 +962,7 @@ fn apply_inline_impact(
                 line: idx as u32 + 1,
                 column: hit_column(line, &patterns),
                 text: line.to_string(),
+                kind: sd_core::schema::ReferenceKind::Code,
             });
         }
     }
@@ -945,7 +976,9 @@ fn apply_inline_impact(
     );
     response.coverage.impact_scan = Some(sd_core::schema::ImpactScan {
         scope: "inline:new".to_string(),
+        method: "text_scan",
         files_scanned: 1,
+        files_total: 1,
         truncated: false,
     });
 }
@@ -968,6 +1001,10 @@ fn apply_git_impact(
     }
     let patterns = impact_patterns(changes);
     if patterns.is_empty() {
+        return;
+    }
+    if options.impact == ImpactMode::Indexed {
+        apply_indexed_git_impact(changes, repo, to, options, warnings, coverage);
         return;
     }
     if options.impact == ImpactMode::Changed {
@@ -993,6 +1030,7 @@ fn apply_git_impact(
                         line: idx as u32 + 1,
                         column: hit_column(line, &patterns),
                         text: line.to_string(),
+                        kind: sd_core::schema::ReferenceKind::Code,
                     });
                 }
             }
@@ -1010,7 +1048,9 @@ fn apply_git_impact(
         );
         coverage.impact_scan = Some(sd_core::schema::ImpactScan {
             scope: "changed_files".to_string(),
+            method: "text_scan",
             files_scanned,
+            files_total: files_scanned,
             truncated: false,
         });
         return;
@@ -1032,6 +1072,7 @@ fn apply_git_impact(
                     line: hit.line,
                     column: hit_column(&hit.text, &patterns),
                     text: hit.text.clone(),
+                    kind: sd_core::schema::ReferenceKind::Code,
                 })
                 .collect();
             attach_impact(
@@ -1044,7 +1085,9 @@ fn apply_git_impact(
             );
             coverage.impact_scan = Some(sd_core::schema::ImpactScan {
                 scope,
+                method: "text_scan",
                 files_scanned: result.files_scanned,
+                files_total: result.files_scanned,
                 truncated: result.truncated,
             });
         }
@@ -1058,6 +1101,97 @@ fn apply_git_impact(
             mark_not_checked(changes, "reference scan failed; see warnings");
         }
     }
+}
+
+fn apply_indexed_git_impact(
+    changes: &mut [sd_core::schema::Change],
+    repo: &GitRepo,
+    to: &str,
+    options: &Options,
+    warnings: &mut Vec<Warning>,
+    coverage: &mut Coverage,
+) {
+    let patterns = impact_patterns(changes);
+    if patterns.is_empty() {
+        return;
+    }
+    let side = grep_side(to);
+    let scope = match side {
+        GrepSide::Worktree => "repo:worktree".to_string(),
+        GrepSide::Index => "repo:index".to_string(),
+        GrepSide::Revision(ref rev) => format!("repo:{rev}"),
+    };
+    let candidate = match repo.grep(&patterns, &side) {
+        Ok(result) => result,
+        Err(error) => {
+            warnings.push(Warning {
+                code: "impact_unavailable".to_string(),
+                message: format!("reference index could not run: {error}"),
+                file: None,
+                symbol: None,
+            });
+            mark_not_checked(changes, "reference index failed; see warnings");
+            return;
+        }
+    };
+    let mut files: Vec<String> = candidate
+        .hits
+        .iter()
+        .map(|hit| hit.file.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut truncated = candidate.truncated;
+    if files.len() > 2_000 {
+        files.truncate(2_000);
+        truncated = true;
+    }
+    let read = match repo.read_text_files(&files, &side) {
+        Ok(read) => read,
+        Err(error) => {
+            warnings.push(Warning {
+                code: "impact_unavailable".to_string(),
+                message: format!("reference index could not read candidates: {error}"),
+                file: None,
+                symbol: None,
+            });
+            mark_not_checked(changes, "reference index failed; see warnings");
+            return;
+        }
+    };
+    truncated |= read.truncated;
+    let mut hits = Vec::new();
+    for (path, source) in &read.files {
+        let Some(language) = Language::from_extension(path) else {
+            continue;
+        };
+        if language.is_document() {
+            continue;
+        }
+        for hit in sd_lang::references::scan(language, source, &patterns) {
+            hits.push(ReferenceHit {
+                file: path.clone(),
+                line: hit.line,
+                column: hit.column,
+                text: hit.text,
+                kind: hit.kind,
+            });
+        }
+    }
+    attach_indexed_impact(
+        changes,
+        &hits,
+        scope.clone(),
+        options.impact_sites,
+        truncated,
+    );
+    coverage.impact_scan = Some(sd_core::schema::ImpactScan {
+        scope,
+        method: "index",
+        files_scanned: read.files.len(),
+        files_total: candidate.files_scanned,
+        truncated,
+    });
 }
 
 fn grep_side(to: &str) -> GrepSide {
@@ -1262,6 +1396,30 @@ mod tests {
                 assert_eq!(location.file, "src/new.ts", "{:?}", change.kind);
             }
         }
+    }
+
+    #[test]
+    fn inline_indexed_impact_classifies_comment_hits() {
+        let response = Engine::diff_inline(
+            Language::TypeScript,
+            "export function fetchUser() { return 1; }\n",
+            "// fetchUser moved here\nexport function getUser() { return 1; }\n",
+            Some("src/a.ts"),
+            Some("src/a.ts"),
+            &Options {
+                impact: ImpactMode::Indexed,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let impact = response.changes[0].impact.as_ref().unwrap();
+        assert_eq!(impact.method, "index");
+        assert_eq!(impact.code_references, 0);
+        assert_eq!(impact.text_references, 1);
+        assert_eq!(
+            impact.sites[0].kind,
+            sd_core::schema::ReferenceKind::Comment
+        );
     }
 
     #[test]

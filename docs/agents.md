@@ -82,6 +82,8 @@ instructions) so the tool is the obvious choice before `git diff`:
   re-check. It is a textual scan, not a type check.
 - Use `--scope <dir>` when only part of the tree matters; read
   `coverage.excluded` (the paths) and `coverage.excluded_files` (the count).
+- Use `--impact indexed` when a rename may remain in comments/strings: it
+  reports `code_references` and `text_references` separately.
 - Use `--fail-on breaking` in CI to fail on breaking public changes.
 ```
 
@@ -126,7 +128,7 @@ cdiff --old before.ts --new after.ts --language typescript
 | `detail` | `manifest`, `summary` or `full`. A manifest did not parse anything. |
 | `changes[]` | Symbol-level add/remove/rename/move/modify. |
 | `changes[].hunks[]` | Changed line ranges plus capped `removed`/`added` lines. Sub-function granularity. |
-| `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references` and capped `sites`. `method` is always `text_scan` today. |
+| `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references`, `code_references`, `text_references` and capped `sites`. `method` is `text_scan` (default) or `index` (`--impact indexed`); indexed sites are classified `code`, `comment` or `string`. |
 | `coverage` | `files_seen`, `files_parsed`, `files_skipped`, `files_degraded`, bounded `skipped[]` with reasons, the applied `scope`, `excluded_files` plus a bounded `excluded[]` path list, `manifest_only`, and the impact search scope. |
 | `pagination` | Present when `changes`, `container_changes` or `file_changes` rows were paged: per-collection `total`, `returned`, `has_more`, `next_offset`. `pagination.files` counts `file_changes` rows, not every changed file; `coverage.files_seen` is the full changed-file count. |
 | `stats` | Files parsed/skipped, insertions/deletions, per-phase timings. |
@@ -157,9 +159,9 @@ tolerated.
 2. `detail: manifest` means no semantic claim was made. Worktree manifests
    include untracked files; `--staged` does not, because untracked files are
    not in the index.
-3. `impact.method: text_scan` means comments, strings and documentation are
-   included. `no_references_found` is a text-search result, not a proof.
-   Impact is attached to code-symbol changes only; container changes and
+3. `impact.method: text_scan` includes comments, strings and docs; `index`
+   classifies them separately. `no_references_found` is a search result, not a
+   proof. Impact is attached to code-symbol changes only; container changes and
    document-format keys/sections are not reference-checked.
 4. `hunks[].truncated` and `hunks_truncated` mean output was capped, not that
    the change is smaller than it is.

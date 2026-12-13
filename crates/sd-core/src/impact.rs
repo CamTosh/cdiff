@@ -7,7 +7,9 @@
 //! callers can price that uncertainty correctly.
 
 use crate::model::Language;
-use crate::schema::{Change, ChangeType, Impact, ImpactKind, ImpactSite, ImpactStatus, Location};
+use crate::schema::{
+    Change, ChangeType, Impact, ImpactKind, ImpactSite, ImpactStatus, Location, ReferenceKind,
+};
 
 #[derive(Clone, Debug)]
 pub struct ReferenceHit {
@@ -15,6 +17,7 @@ pub struct ReferenceHit {
     pub line: u32,
     pub column: u32,
     pub text: String,
+    pub kind: ReferenceKind,
 }
 
 pub const MAX_EXCERPT_CHARS: usize = 160;
@@ -100,6 +103,50 @@ pub fn attach_impact(
     search_truncated: bool,
     note: Option<String>,
 ) {
+    attach_impact_with_method(
+        changes,
+        hits,
+        scope,
+        max_sites,
+        search_truncated,
+        note,
+        "text_scan",
+        false,
+    );
+}
+
+/// Attach impact from an indexed lexical scan. Sites carry `code`, `comment`
+/// or `string` kinds and the code/text counts are reported separately.
+pub fn attach_indexed_impact(
+    changes: &mut [Change],
+    hits: &[ReferenceHit],
+    scope: impl Into<String>,
+    max_sites: usize,
+    search_truncated: bool,
+) {
+    attach_impact_with_method(
+        changes,
+        hits,
+        scope,
+        max_sites,
+        search_truncated,
+        None,
+        "index",
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_impact_with_method(
+    changes: &mut [Change],
+    hits: &[ReferenceHit],
+    scope: impl Into<String>,
+    max_sites: usize,
+    search_truncated: bool,
+    note: Option<String>,
+    method: &'static str,
+    indexed: bool,
+) {
     let scope = scope.into();
     for change in changes.iter_mut() {
         let Some((name, kind)) = search_name(change) else {
@@ -107,6 +154,8 @@ pub fn attach_impact(
         };
         let declaration = change.new.as_ref();
         let mut references = 0usize;
+        let mut code_references = 0usize;
+        let mut text_references = 0usize;
         let mut sites: Vec<ImpactSite> = Vec::new();
         for hit in hits {
             if !contains_identifier(&hit.text, &name) {
@@ -116,12 +165,17 @@ pub fn attach_impact(
                 continue;
             }
             references += 1;
+            match hit.kind {
+                ReferenceKind::Code => code_references += 1,
+                ReferenceKind::Comment | ReferenceKind::String => text_references += 1,
+            }
             if sites.len() < max_sites {
                 sites.push(ImpactSite {
                     file: hit.file.clone(),
                     line: hit.line,
                     column: hit.column,
                     excerpt: excerpt(&hit.text),
+                    kind: hit.kind,
                 });
             }
         }
@@ -132,21 +186,27 @@ pub fn attach_impact(
         };
         let mut impact_note = note.clone();
         if impact_note.is_none() {
-            impact_note = Some(match kind {
-                ImpactKind::StaleReferences => {
-                    "name-only textual scan; includes comments, strings, docs and same-named symbols in other scopes".to_string()
-                }
-                ImpactKind::CallSites => {
-                    "textual scan; call sites may need argument or type updates".to_string()
+            impact_note = Some(if indexed {
+                "lexical whole-repo index; code references exclude comments and strings, text references are reported separately".to_string()
+            } else {
+                match kind {
+                    ImpactKind::StaleReferences => {
+                        "name-only textual scan; includes comments, strings, docs and same-named symbols in other scopes".to_string()
+                    }
+                    ImpactKind::CallSites => {
+                        "textual scan; call sites may need argument or type updates".to_string()
+                    }
                 }
             });
         }
         change.impact = Some(Impact {
             kind,
             status,
-            method: "text_scan",
+            method,
             scope: scope.clone(),
             references,
+            code_references,
+            text_references,
             truncated: search_truncated || references > sites.len(),
             sites,
             note: impact_note,
@@ -168,6 +228,8 @@ pub fn mark_not_checked(changes: &mut [Change], reason: &str) {
             method: "text_scan",
             scope: "none".to_string(),
             references: 0,
+            code_references: 0,
+            text_references: 0,
             sites: Vec::new(),
             truncated: false,
             note: Some(reason.to_string()),

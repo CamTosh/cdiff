@@ -68,14 +68,11 @@ pub fn render(response: &DiffResponse) -> String {
     if let Some(scan) = &response.coverage.impact_scan {
         let _ = writeln!(
             out,
-            "impact scan {} ({}{}{})",
+            "impact scan {} {} ({}/{} files{})",
             scan.scope,
+            scan.method,
             scan.files_scanned,
-            if scan.files_scanned == 1 {
-                " file"
-            } else {
-                " files"
-            },
+            scan.files_total,
             if scan.truncated { ", truncated" } else { "" }
         );
     }
@@ -231,7 +228,11 @@ pub fn render(response: &DiffResponse) -> String {
                 }
                 sd_core::schema::ImpactStatus::NotChecked => "not checked".to_string(),
             };
-            let _ = writeln!(out, "             impact {status} ({})", impact.scope);
+            let _ = writeln!(
+                out,
+                "             impact {status} ({}; code {}, text {})",
+                impact.scope, impact.code_references, impact.text_references
+            );
             for site in &impact.sites {
                 let _ = writeln!(
                     out,

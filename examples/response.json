@@ -96,6 +96,8 @@
         "method": "text_scan",
         "scope": "inline:new",
         "references": 0,
+        "code_references": 0,
+        "text_references": 0,
         "sites": [],
         "truncated": false,
         "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
@@ -184,6 +186,8 @@
         "method": "text_scan",
         "scope": "inline:new",
         "references": 0,
+        "code_references": 0,
+        "text_references": 0,
         "sites": [],
         "truncated": false,
         "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
@@ -274,6 +278,8 @@
         "method": "text_scan",
         "scope": "inline:new",
         "references": 0,
+        "code_references": 0,
+        "text_references": 0,
         "sites": [],
         "truncated": false,
         "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
@@ -318,13 +324,13 @@
     "files_skipped": 0,
     "insertions": 5,
     "deletions": 4,
-    "latency_ms": 1.744459,
+    "latency_ms": 1.621125,
     "timings": {
       "load_ms": 0.0,
-      "parse_ms": 1.568084,
-      "match_ms": 0.16124999999999998,
+      "parse_ms": 1.464208,
+      "match_ms": 0.145167,
       "impact_ms": 0.0,
-      "detail_ms": 0.015125,
+      "detail_ms": 0.01175,
       "render_ms": 0.0
     }
   },
@@ -343,7 +349,9 @@
     "manifest_only": false,
     "impact_scan": {
       "scope": "inline:new",
+      "method": "text_scan",
       "files_scanned": 1,
+      "files_total": 1,
       "truncated": false
     }
   }

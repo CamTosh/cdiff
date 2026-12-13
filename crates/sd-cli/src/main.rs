@@ -152,7 +152,8 @@ struct DiffArgs {
     #[arg(long, default_value_t = 2 * 1024 * 1024)]
     max_file_bytes: usize,
 
-    /// Reference check scope: repo (whole compared tree), changed, or off.
+    /// Reference check scope: repo (whole compared tree, textual), indexed
+    /// (whole tree, code vs comment/string), changed, or off.
     #[arg(long, value_enum, default_value_t = ImpactArg::Repo)]
     impact: ImpactArg,
 
@@ -210,6 +211,9 @@ enum DetailArg {
 enum ImpactArg {
     Off,
     Changed,
+    /// Whole-repo lexical index: discovers candidates with git grep, then
+    /// classifies code vs comment/string occurrences.
+    Indexed,
     Repo,
 }
 
@@ -234,6 +238,7 @@ impl From<ImpactArg> for ImpactMode {
         match value {
             ImpactArg::Off => ImpactMode::Off,
             ImpactArg::Changed => ImpactMode::Changed,
+            ImpactArg::Indexed => ImpactMode::Indexed,
             ImpactArg::Repo => ImpactMode::Repo,
         }
     }

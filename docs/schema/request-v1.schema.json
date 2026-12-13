@@ -225,10 +225,11 @@
           "enum": [
             "off",
             "changed",
+            "indexed",
             "repo"
           ],
           "default": "repo",
-          "description": "Where reference checks look."
+          "description": "Where reference checks look. indexed classifies code vs comment/string references over the whole tree."
         },
         "impact_sites": {
           "type": "integer",

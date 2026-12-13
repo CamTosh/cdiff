@@ -781,7 +781,8 @@
         "file",
         "line",
         "column",
-        "excerpt"
+        "excerpt",
+        "kind"
       ],
       "properties": {
         "file": {
@@ -797,6 +798,14 @@
         },
         "excerpt": {
           "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "code",
+            "comment",
+            "string"
+          ],
+          "description": "Lexical classification; text_scan hits are code."
         }
       }
     },
@@ -810,7 +819,9 @@
         "scope",
         "references",
         "sites",
-        "truncated"
+        "truncated",
+        "code_references",
+        "text_references"
       ],
       "properties": {
         "kind": {
@@ -827,8 +838,11 @@
           ]
         },
         "method": {
-          "type": "string",
-          "description": "text_scan today; stable so an indexed search can be added."
+          "enum": [
+            "text_scan",
+            "index"
+          ],
+          "description": "text_scan includes comments/strings; index classifies them."
         },
         "scope": {
           "type": "string",
@@ -849,6 +863,14 @@
         },
         "note": {
           "type": "string"
+        },
+        "code_references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text_references": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -881,7 +903,9 @@
       "required": [
         "scope",
         "files_scanned",
-        "truncated"
+        "truncated",
+        "method",
+        "files_total"
       ],
       "properties": {
         "scope": {
@@ -893,6 +917,17 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "method": {
+          "enum": [
+            "text_scan",
+            "index"
+          ]
+        },
+        "files_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Tracked files considered for candidate discovery."
         }
       }
     },

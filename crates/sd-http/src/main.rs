@@ -195,11 +195,12 @@ fn apply_query_options(options: &mut Options, query: &DiffQuery) -> Result<(), A
         options.impact = match value {
             "off" => ImpactMode::Off,
             "changed" => ImpactMode::Changed,
+            "indexed" | "index" => ImpactMode::Indexed,
             "repo" => ImpactMode::Repo,
             other => {
                 return Err(ApiError(EngineError::invalid(
                     format!("invalid impact `{other}`"),
-                    "Use impact=off, impact=changed or impact=repo.",
+                    "Use impact=off, impact=changed, impact=indexed or impact=repo.",
                 )))
             }
         };

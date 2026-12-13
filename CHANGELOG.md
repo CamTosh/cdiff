@@ -86,6 +86,11 @@ Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
 - **namespace moves**: a namespace/module/extension moved under a different
   parent is paired by subtree similarity and reported as a container `move`
   instead of remove + add;
+- **indexed whole-repo references** (`--impact indexed`): candidate files are
+  discovered with one `git grep`, read once, and lexically classified as
+  `code`, `comment` or `string`. Impact reports `code_references` and
+  `text_references` separately with `method: "index"`; still no daemon or
+  persistent index;
 - **dependency changes**: `dependency_changes` now reports added/removed
   import/include specifiers for TypeScript/JavaScript, Python, Go, Rust, C/C++,
   Java, C#, Swift, PHP, Ruby, Bash and Zig, and text/TOON render them;
