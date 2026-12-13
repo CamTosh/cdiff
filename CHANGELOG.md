@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.3.0 — 2026-12-13
+
+A reviewer-grade release: honest manifests, generated-file suppression and a
+native digest for large commits. Additive; `schema_version` is `1.3`.
+
+### Added
+
+- **`--detail digest`** parses and matches the whole change set, then returns
+  `changes: []` plus `aggregates` instead of hundreds of rows. `--group-by
+  file|role|kind` selects the primary `groups` projection, and every digest
+  carries `by_role` and `by_kind`; groups are bounded and marked truncated.
+  Exposed as `detail=digest` in HTTP and MCP;
+- **whole-set `aggregates`** are attached to summary/full responses too, so a
+  paged response still reports totals by file, role and kind without fetching
+  the other pages;
+- **`--kind` / `--exclude-kind`** (HTTP `kind[]` / `exclude_kind[]`, MCP arrays)
+  filter the matched change set before pagination and aggregation. A 206-change
+  commit becomes 82 changes with `--exclude-kind field`;
+- **generated-file suppression**: lockfiles, `*.tsbuildinfo`, minified bundles,
+  source maps, `dist/`, `coverage/`, `node_modules/` and generated-code
+  directories are skipped by default in git comparisons, listed as
+  `coverage.skipped[]` with `reason: "generated"`, counted in
+  `coverage.generated_files`, and classified `role: generated`.
+  `--include-generated` (`include_generated` in HTTP/MCP) analyzes them;
+  explicit `--old`/`--new` input is always analyzed;
+- **migration direction**: paired files get `attributes.direction: up|down` and
+  `attributes.migration: {name, direction}`, so `alter_column:gsd_m` in
+  `.up.sql` no longer looks like a duplicate of the `.down.sql` row;
+- **`--fail-on unparsed`** fails on skipped/degraded source (generated skips do
+  not count), and **`--fail-on stale-refs`** fails when a rename/removal still
+  has references on the compared tree;
+- **`cdiff refs Type.member`** is now qualified by container: hits are counted
+  only in files that mention the container, and only when qualified, member
+  access or an object key in such a file matches. `ReportFrontendResponse.events`
+  drops from 160 refs to the two real object-literal keys;
+- TOON gains `aggregates`, `agg_kind`, `agg_role` and `agg_group` tables and
+  reports `generated`/`manifest_files` in `coverage`.
+
+### Fixed
+
+- **Malformed documents no longer fake removals.** A degraded document parse
+  (syntax error, trailing content, nesting limit) now collapses to a single
+  non-breaking `modify` of `document` with
+  `evidence: ["parse_degraded", "whole_document"]`. Keys on the healthy side are
+  not reported as removed, `counts.breaking` stays `0`, and
+  `--fail-on breaking` cannot fire on unparseable input;
+- **impact checks qualify member names.** For `Store.cookie`, only
+  `Store.cookie`, member access (`.cookie`, `?.cookie`, `Type::cookie`,
+  `->cookie`) or a bare mention in the declaring file counts. Same-named locals
+  in other files no longer inflate `references`, so a common field name stops
+  looking like hundreds of stale call sites. Top-level names still use the
+  whole-tree scan;
+- **`--public-only` works in git mode.** The filter was only applied to inline
+  diffs; the git path now uses the same shared predicate for symbol and
+  container changes;
+- **`fixtures/README.md` is `docs`.** Documentation markers are checked before
+  the test/fixtures path heuristic, so README/CHANGELOG/Markdown files stay docs
+  wherever they live;
+- **`cdiff-api --version`** prints the version instead of failing argument
+  parsing;
+- degraded-parse warnings now carry the parser's first syntax-error
+  line:column (or the document parser's reason) instead of always blaming
+  tree-sitter;
+- valid TypeScript that tree-sitter-typescript 0.23 reports as syntax errors
+  no longer marks the file degraded: `export type * from`,
+  `export type * as ns from`, variance annotations such as
+  `interface Box<in T, out U>`, and type arguments on tagged templates (the
+  `db.queryRow<...>` SQL-helper pattern). The rewrite is byte-for-byte, so
+  ranges and extraction still address the original source;
+- **manifest coverage is no longer misleading.** `--stat` reports
+  `coverage.files_skipped = 0`, an empty `skipped[]` (nothing was skipped) and
+  `coverage.manifest_only_files = files_seen`; `stats.files_skipped` is `0`.
+  The summary still states that nothing was parsed;
+- **`--fail-on breaking` and malformed documents** are covered by regression
+  tests, as are `--public-only` in git mode, generated skipping, digest/kind
+  filtering, refs qualification and migration direction.
+
 ## 0.2.0 — 2026-12-13
 
 Agent-grade detail. All additions are additive; `schema_version` is `1.2`.

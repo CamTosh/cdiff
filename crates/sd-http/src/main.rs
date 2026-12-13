@@ -18,7 +18,7 @@ use serde_json::json;
 use tower_http::compression::CompressionLayer;
 
 #[derive(Parser, Debug)]
-#[command(name = "cdiff-api", about = "HTTP layer for cdiff")]
+#[command(name = "cdiff-api", about = "HTTP layer for cdiff", version)]
 struct Args {
     /// Bind host.
     #[arg(long, default_value = "127.0.0.1")]
@@ -75,6 +75,12 @@ struct DiffQuery {
     pretty: Option<bool>,
     min_confidence: Option<f64>,
     public_only: Option<bool>,
+    /// Comma-separated symbol kinds, for example `kind=function,const`.
+    kind: Option<String>,
+    /// Comma-separated symbol kinds to drop, for example `exclude_kind=field`.
+    exclude_kind: Option<String>,
+    include_generated: Option<bool>,
+    group_by: Option<String>,
     detail: Option<String>,
     snippets: Option<bool>,
     snippet_lines: Option<usize>,
@@ -218,15 +224,50 @@ fn apply_query_options(options: &mut Options, query: &DiffQuery) -> Result<(), A
     if let Some(value) = query.public_only {
         options.public_only = value;
     }
+    if let Some(value) = query.kind.as_deref() {
+        options.kinds =
+            sd_core::model::parse_symbol_kinds(&[value.to_string()]).map_err(|message| {
+                ApiError(EngineError::invalid(
+                    message,
+                    "Use kind=function,const and exclude_kind=field,module.",
+                ))
+            })?;
+    }
+    if let Some(value) = query.exclude_kind.as_deref() {
+        options.exclude_kinds =
+            sd_core::model::parse_symbol_kinds(&[value.to_string()]).map_err(|message| {
+                ApiError(EngineError::invalid(
+                    message,
+                    "Use kind=function,const and exclude_kind=field,module.",
+                ))
+            })?;
+    }
+    if let Some(value) = query.include_generated {
+        options.include_generated = value;
+    }
+    if let Some(value) = query.group_by.as_deref() {
+        options.group_by = match value {
+            "file" => sd_core::schema::GroupBy::File,
+            "role" => sd_core::schema::GroupBy::Role,
+            "kind" => sd_core::schema::GroupBy::Kind,
+            other => {
+                return Err(ApiError(EngineError::invalid(
+                    format!("invalid group_by `{other}`"),
+                    "Use group_by=file, group_by=role or group_by=kind.",
+                )))
+            }
+        };
+    }
     if let Some(value) = query.detail.as_deref() {
         options.detail = match value {
             "manifest" => Detail::Manifest,
             "summary" => Detail::Summary,
+            "digest" => Detail::Digest,
             "full" => Detail::Full,
             other => {
                 return Err(ApiError(EngineError::invalid(
                     format!("invalid detail `{other}`"),
-                    "Use detail=manifest, detail=summary or detail=full.",
+                    "Use detail=manifest, detail=summary, detail=digest or detail=full.",
                 )))
             }
         };

@@ -82,6 +82,14 @@ fn setup() -> TempRepo {
         &path.join("src/legacy.ts"),
         "export const label = \"fetchUser\";\n",
     );
+    write(
+        &path.join("src/user.ts"),
+        "export interface User {\n  fetch(id: string): string;\n}\nexport function use(user: User) {\n  const fetch = 1;\n  return user.fetch(\"1\") + fetch;\n}\n",
+    );
+    write(
+        &path.join("src/local-fetch.ts"),
+        "const fetch = 1;\nexport const local = fetch;\n",
+    );
     write(&path.join("README.md"), "# API\n\nUses fetchUser.\n");
     write(
         &path.join("config.json"),
@@ -152,4 +160,36 @@ fn refs_caps_sites_and_reports_qualified_searches() {
     assert_eq!(missing.references, 0);
     let empty = Engine::refs("  ", repo.path.to_str(), 5).unwrap_err();
     assert_eq!(empty.code(), "INVALID_REQUEST");
+}
+
+#[test]
+fn refs_qualifies_members_by_container_file() {
+    if !git_available() {
+        eprintln!("git is not available; skipping");
+        return;
+    }
+    let repo = setup();
+    let qualified = Engine::refs("User.fetch", repo.path.to_str(), 50).unwrap();
+    assert!(qualified.references >= 1, "{qualified:?}");
+    assert!(
+        qualified
+            .sites
+            .iter()
+            .all(|site| site.file == "src/user.ts"),
+        "bare `fetch` in a file that never mentions User must not count: {:?}",
+        qualified.sites
+    );
+    assert!(
+        qualified
+            .sites
+            .iter()
+            .any(|site| site.excerpt.contains("user.fetch")),
+        "{:?}",
+        qualified.sites
+    );
+    assert!(qualified
+        .note
+        .as_deref()
+        .unwrap_or("")
+        .contains("files that mention the container"));
 }

@@ -235,7 +235,7 @@ fn text_exposes_hunks_and_impact_sites() {
 fn refs_render_in_json_toon_and_text() {
     use sd_core::schema::{ImpactSite, ImpactStatus, ReferenceKind, RefsResponse};
     let response = RefsResponse {
-        schema_version: "1.2".to_string(),
+        schema_version: "1.3".to_string(),
         symbol: "User.fetch".to_string(),
         pattern: "fetch".to_string(),
         method: "index",

@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use sd_core::model::Language;
+use sd_core::model::{Language, SymbolKind};
 use sd_core::schema::EngineInfo;
 use sd_core::schema::{
-    Detail, DiffRequest, DiffResponse, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
+    Detail, DiffRequest, DiffResponse, GroupBy, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
 };
 use sd_engine::{Engine, EngineError, GitSpec};
 use sd_format::{render, render_refs, Format};
@@ -134,6 +134,19 @@ struct DiffArgs {
     #[arg(long)]
     public_only: bool,
 
+    /// Only include these symbol kinds (comma-separated or repeated).
+    #[arg(long, value_delimiter = ',', value_name = "KIND")]
+    kind: Vec<String>,
+
+    /// Exclude these symbol kinds (comma-separated or repeated).
+    #[arg(long = "exclude-kind", value_delimiter = ',', value_name = "KIND")]
+    exclude_kind: Vec<String>,
+
+    /// Analyze generated files (lockfiles, build output) instead of skipping
+    /// them.
+    #[arg(long)]
+    include_generated: bool,
+
     /// Cheap manifest: file list and insertion/deletion counts, no parsing.
     #[arg(long, alias = "manifest")]
     stat: bool,
@@ -176,6 +189,10 @@ struct DiffArgs {
     /// Page size for changes and container_changes (0 = unlimited).
     #[arg(long, default_value_t = 100)]
     limit: usize,
+
+    /// Primary grouping for --detail digest aggregates.
+    #[arg(long, value_enum, default_value_t = GroupByArg::File)]
+    group_by: GroupByArg,
 
     /// Restrict the diff to a path and report the excluded file count.
     #[arg(long, value_name = "PATH")]
@@ -242,7 +259,15 @@ enum OutputFormat {
 enum DetailArg {
     Manifest,
     Summary,
+    Digest,
     Full,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum GroupByArg {
+    File,
+    Role,
+    Kind,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -260,6 +285,10 @@ enum ImpactArg {
 enum FailOn {
     Changes,
     Breaking,
+    /// Any source file that was skipped, unreadable or degraded.
+    Unparsed,
+    /// A rename/removal still has references on the compared tree.
+    StaleRefs,
 }
 
 impl From<DetailArg> for Detail {
@@ -267,7 +296,18 @@ impl From<DetailArg> for Detail {
         match value {
             DetailArg::Manifest => Detail::Manifest,
             DetailArg::Summary => Detail::Summary,
+            DetailArg::Digest => Detail::Digest,
             DetailArg::Full => Detail::Full,
+        }
+    }
+}
+
+impl From<GroupByArg> for GroupBy {
+    fn from(value: GroupByArg) -> Self {
+        match value {
+            GroupByArg::File => GroupBy::File,
+            GroupByArg::Role => GroupBy::Role,
+            GroupByArg::Kind => GroupBy::Kind,
         }
     }
 }
@@ -365,7 +405,7 @@ fn run_diff(args: DiffArgs) -> Result<(), CliError> {
         return run_baseline(args);
     }
     let fail_on = args.fail_on;
-    let request = build_request(&args, build_options(&args))?;
+    let request = build_request(&args, build_options(&args)?)?;
     let response = Engine::execute(request).map_err(CliError::from_engine)?;
     finish_response(response, fail_on, args.format, args.pretty)
 }
@@ -413,7 +453,7 @@ fn run_baseline(args: DiffArgs) -> Result<(), CliError> {
             merge_base: false,
             paths,
         },
-        options: build_options(&args),
+        options: build_options(&args)?,
     };
     let response = Engine::execute(request).map_err(CliError::from_engine)?;
     finish_response(response, args.fail_on, args.format, args.pretty)
@@ -463,10 +503,28 @@ fn finish_response(
     format: OutputFormat,
     pretty: bool,
 ) -> Result<(), CliError> {
-    if matches!(fail_on, Some(FailOn::Breaking)) && response.detail == Detail::Manifest {
+    if matches!(
+        fail_on,
+        Some(FailOn::Breaking | FailOn::Unparsed | FailOn::StaleRefs)
+    ) && response.detail == Detail::Manifest
+    {
+        return Err(CliError::new(
+            "this --fail-on condition cannot be used with a manifest response",
+        )
+        .with_hint("Drop --stat/--detail manifest so semantic analysis runs."));
+    }
+    if matches!(fail_on, Some(FailOn::StaleRefs))
+        && response.changes.iter().any(|change| {
+            change
+                .impact
+                .as_ref()
+                .map(|impact| impact.status == sd_core::schema::ImpactStatus::NotChecked)
+                .unwrap_or(false)
+        })
+    {
         return Err(
-            CliError::new("--fail-on breaking cannot be used with a manifest response")
-                .with_hint("Drop --stat/--detail manifest so semantic analysis runs."),
+            CliError::new("--fail-on stale-refs needs a reference check")
+                .with_hint("Use --impact indexed, repo or changed instead of --impact off."),
         );
     }
     let failed = match fail_on {
@@ -476,6 +534,16 @@ fn finish_response(
                 || response.stats.file_changes > 0
         }
         Some(FailOn::Breaking) => response.counts.breaking > 0,
+        Some(FailOn::Unparsed) => {
+            response.coverage.files_skipped > response.coverage.generated_files
+                || response.coverage.files_degraded > 0
+        }
+        Some(FailOn::StaleRefs) => response.changes.iter().any(|change| {
+            change.impact.as_ref().is_some_and(|impact| {
+                impact.kind == sd_core::schema::ImpactKind::StaleReferences
+                    && impact.status == sd_core::schema::ImpactStatus::ReferencesFound
+            })
+        }),
         None => false,
     };
     let rendered = render(&response, format.into(), pretty).map_err(|error| {
@@ -560,12 +628,16 @@ fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliEr
     })
 }
 
-fn build_options(args: &DiffArgs) -> Options {
+fn build_options(args: &DiffArgs) -> Result<Options, CliError> {
     let mut options = Options::default();
     if let Some(min_confidence) = args.min_confidence {
         options.min_confidence = min_confidence.clamp(0.0, 1.0);
     }
     options.public_only = args.public_only;
+    options.kinds = parse_kinds(&args.kind)?;
+    options.exclude_kinds = parse_kinds(&args.exclude_kind)?;
+    options.include_generated = args.include_generated;
+    options.group_by = args.group_by.into();
     if args.stat {
         options.detail = Detail::Manifest;
     } else if let Some(detail) = args.detail {
@@ -579,7 +651,15 @@ fn build_options(args: &DiffArgs) -> Options {
     options.impact_sites = args.impact_sites;
     options.offset = args.offset;
     options.limit = args.limit;
-    options
+    Ok(options)
+}
+
+fn parse_kinds(values: &[String]) -> Result<Vec<SymbolKind>, CliError> {
+    sd_core::model::parse_symbol_kinds(values).map_err(|message| {
+        CliError::new(message).with_hint(
+            "Use function, method, class, interface, type, struct, enum, const, var, module, field or macro.",
+        )
+    })
 }
 
 fn resolve_language(

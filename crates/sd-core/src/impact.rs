@@ -155,12 +155,22 @@ fn attach_impact_with_method(
             continue;
         };
         let declaration = change.new.as_ref();
+        let origin = match kind {
+            ImpactKind::StaleReferences => change.old.as_ref().or(change.new.as_ref()),
+            ImpactKind::CallSites => change.new.as_ref().or(change.old.as_ref()),
+        };
+        let origin_file = origin.map(|location| location.file.as_str());
+        let qualifier = reference_qualifier(change, kind);
         let mut references = 0usize;
         let mut code_references = 0usize;
         let mut text_references = 0usize;
         let mut sites: Vec<ImpactSite> = Vec::new();
         for hit in hits {
             if !contains_identifier(&hit.text, &name) {
+                continue;
+            }
+            let same_file = origin_file == Some(hit.file.as_str());
+            if !matches_reference(&hit.text, &name, qualifier.as_deref(), same_file) {
                 continue;
             }
             if kind == ImpactKind::CallSites && is_declaration_line(declaration, hit) {
@@ -202,6 +212,11 @@ fn attach_impact_with_method(
                     }
                 }
             });
+        }
+        if let (Some(note), Some(qualifier)) = (impact_note.as_mut(), qualifier.as_deref()) {
+            note.push_str(&format!(
+                "; `{qualifier}.{name}` is a member, so only qualified or member-access references (`.{name}`) outside its declaring file are counted"
+            ));
         }
         change.impact = Some(Impact {
             kind,
@@ -246,6 +261,56 @@ fn is_declaration_line(declaration: Option<&Location>, hit: &ReferenceHit) -> bo
         return false;
     };
     declaration.file == hit.file && hit.line == declaration.range.start_line
+}
+
+/// Immediate container of a member symbol (`Store` for `Store.cookie`), if the
+/// qualified name has one. Top-level names have no qualifier.
+fn reference_qualifier(change: &Change, kind: ImpactKind) -> Option<String> {
+    let location = match kind {
+        ImpactKind::StaleReferences => change.old.as_ref().or(change.new.as_ref()),
+        ImpactKind::CallSites => change.new.as_ref().or(change.old.as_ref()),
+    }?;
+    let (parent, _) = location.qualified_name.rsplit_once('.')?;
+    let leaf_parent = parent.rsplit('.').next().unwrap_or(parent);
+    (!leaf_parent.is_empty()).then(|| leaf_parent.to_string())
+}
+
+/// True when `text` mentions the symbol in a way that can plausibly refer to a
+/// member. A bare same-named local variable in another file must not count;
+/// `Store.cookie`, `this.cookie`, `store?.cookie`, `Type::cookie` and (in the
+/// declaring file) a bare `cookie` do.
+pub fn matches_reference(text: &str, name: &str, qualifier: Option<&str>, same_file: bool) -> bool {
+    let Some(parent) = qualifier else {
+        return contains_identifier(text, name);
+    };
+    if contains_identifier(text, &format!("{parent}.{name}")) {
+        return true;
+    }
+    if contains_member_access(text, name) {
+        return true;
+    }
+    same_file && contains_identifier(text, name)
+}
+
+fn contains_member_access(text: &str, name: &str) -> bool {
+    for separator in [".", "?.", "::", "->"] {
+        let pattern = format!("{separator}{name}");
+        let bytes = text.as_bytes();
+        let needle = pattern.as_bytes();
+        let mut start = 0;
+        while let Some(found) = text[start..].find(&pattern) {
+            let idx = start + found;
+            let after = idx + needle.len();
+            if after >= bytes.len() || !is_ident_byte(bytes[after]) {
+                return true;
+            }
+            start = idx + pattern.len().max(1);
+            if start >= text.len() {
+                break;
+            }
+        }
+    }
+    false
 }
 
 pub fn excerpt(text: &str) -> String {

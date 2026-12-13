@@ -7,7 +7,8 @@ use crate::detail::{attach_hunks, HunkSource};
 use crate::matcher;
 use crate::model::{FileUnit, ParseQuality};
 use crate::schema::{
-    Coverage, DiffResponse, EffectiveMode, Options, SkippedFile, Stats, Timings, Warning,
+    compute_aggregates, Change, ContainerChange, Coverage, Detail, DiffResponse, EffectiveMode,
+    Options, SkippedFile, Stats, Timings, Warning,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,36 +42,30 @@ pub fn build_response(
     let files_changed = usize::from(changed);
     let mut changes = result.changes;
     let mut container_changes = result.container_changes;
+    retain_kinds(&mut changes, options);
     if options.public_only {
-        changes.retain(|change| {
-            change
-                .attributes
-                .get("public")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        });
-        container_changes.retain(|change| {
-            change
-                .attributes
-                .get("public")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        });
+        retain_public(&mut changes, &mut container_changes);
     }
+
+    // Aggregates describe the whole filtered set and must be computed before
+    // paging or digest projection.
+    let aggregates = compute_aggregates(&changes, options.group_by, 1000);
 
     // Snippets are attached before paging so every page carries its own
     // snippets and the page boundary is independent of the caps.
     let detail_start = Instant::now();
-    attach_hunks(
-        &mut changes,
-        &[HunkSource {
-            old_path: &old.path,
-            new_path: &new.path,
-            old: old_source,
-            new: new_source,
-        }],
-        options,
-    );
+    if options.detail != Detail::Digest {
+        attach_hunks(
+            &mut changes,
+            &[HunkSource {
+                old_path: &old.path,
+                new_path: &new.path,
+                old: old_source,
+                new: new_source,
+            }],
+            options,
+        );
+    }
     let detail_ms = detail_start.elapsed().as_secs_f64() * 1000.0;
 
     let semantic_changes = changes.len();
@@ -79,10 +74,16 @@ pub fn build_response(
     let mut warnings = Vec::new();
     let mut warned = std::collections::BTreeSet::new();
     if old.parse_quality == ParseQuality::Degraded && warned.insert(old.path.clone()) {
-        warnings.push(Warning::parse_degraded(&old.path));
+        warnings.push(Warning::parse_degraded_with(
+            &old.path,
+            old.warnings.first().map(String::as_str),
+        ));
     }
     if new.parse_quality == ParseQuality::Degraded && warned.insert(new.path.clone()) {
-        warnings.push(Warning::parse_degraded(&new.path));
+        warnings.push(Warning::parse_degraded_with(
+            &new.path,
+            new.warnings.first().map(String::as_str),
+        ));
     }
 
     // One inline comparison is one logical file: two sides of a renamed or
@@ -134,7 +135,12 @@ pub fn build_response(
         stats,
         warnings,
     )
-    .with_coverage(coverage);
+    .with_coverage(coverage)
+    .with_aggregates(aggregates);
+    if options.detail == Detail::Digest {
+        response.changes.clear();
+        response.container_changes.clear();
+    }
     response.detail = options.detail;
     response
 }
@@ -197,4 +203,36 @@ pub fn skipped(path: &str, reason: crate::schema::SkipReason) -> SkippedFile {
         path: path.to_string(),
         reason,
     }
+}
+
+/// Apply `--kind` / `--exclude-kind` to the matched change set. Container
+/// changes have no symbol kind and are left untouched.
+pub fn retain_kinds(changes: &mut Vec<Change>, options: &Options) {
+    if options.kinds.is_empty() && options.exclude_kinds.is_empty() {
+        return;
+    }
+    changes.retain(|change| {
+        let included = options.kinds.is_empty() || options.kinds.contains(&change.symbol_kind);
+        included && !options.exclude_kinds.contains(&change.symbol_kind)
+    });
+}
+
+/// Keep only changes that concern a public symbol. Shared by the inline and git
+/// paths so `--public-only` means the same thing everywhere.
+pub fn retain_public(changes: &mut Vec<Change>, container_changes: &mut Vec<ContainerChange>) {
+    let public = |change: &Change| {
+        change
+            .attributes
+            .get("public")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    changes.retain(public);
+    container_changes.retain(|change| {
+        change
+            .attributes
+            .get("public")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    });
 }

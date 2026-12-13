@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 
 use crate::hash::{hash_tokens, jaccard_sorted, name_similarity};
 use crate::model::{
-    Container, ContainerKind, ContainerOrigin, FileUnit, Language, ParseQuality, Symbol,
-    SymbolKind, Token,
+    Container, ContainerKind, ContainerOrigin, FileUnit, Language, ParseQuality, SourceRange,
+    Symbol, SymbolKind, Token,
 };
 use crate::schema::{
     Change, ChangeType, ConfidenceBucket, ContainerChange, FileChange, FileChangeType, Location,
@@ -47,12 +47,14 @@ impl MatchContext {
         let kind = file_move_type(old_path, new_path);
         self.file_moves
             .insert(old_path.to_string(), new_path.to_string());
+        let mut attributes = BTreeMap::new();
+        crate::schema::annotate_migration(&mut attributes, new_path);
         self.file_changes.push(FileChange {
             kind,
             old_path: Some(old_path.to_string()),
             new_path: Some(new_path.to_string()),
             confidence,
-            attributes: BTreeMap::new(),
+            attributes,
             insertions: None,
             deletions: None,
             role: crate::schema::file_role(new_path),
@@ -338,21 +340,40 @@ pub fn diff_symbols_with_containers(
 
     cap_degraded(&mut result.changes, context);
     cap_degraded_containers(&mut result.container_changes, context);
+    collapse_degraded_documents(
+        &mut result.changes,
+        &mut result.container_changes,
+        old_symbols,
+        new_symbols,
+        context,
+    );
     sort_changes(&mut result.changes);
     sort_container_changes(&mut result.container_changes);
     for change in &mut result.changes {
-        change.role = change
+        let path = change
             .new
             .as_ref()
             .or(change.old.as_ref())
-            .and_then(|location| crate::schema::file_role(&location.file));
+            .map(|location| location.file.clone());
+        change.role = path.as_deref().and_then(crate::schema::file_role);
+        if let (Some(path), Some(crate::schema::FileRole::Migration)) =
+            (path.as_deref(), change.role)
+        {
+            crate::schema::annotate_migration(&mut change.attributes, path);
+        }
     }
     for change in &mut result.container_changes {
-        change.role = change
+        let path = change
             .new
             .as_ref()
             .or(change.old.as_ref())
-            .and_then(|location| crate::schema::file_role(&location.file));
+            .map(|location| location.file.clone());
+        change.role = path.as_deref().and_then(crate::schema::file_role);
+        if let (Some(path), Some(crate::schema::FileRole::Migration)) =
+            (path.as_deref(), change.role)
+        {
+            crate::schema::annotate_migration(&mut change.attributes, path);
+        }
     }
     result
 }
@@ -443,6 +464,151 @@ fn cap_degraded_containers(changes: &mut [ContainerChange], context: &MatchConte
             change.confidence_bucket = Some(ConfidenceBucket::from_score(change.confidence));
             push_once(&mut change.evidence, "parse_degraded");
         }
+    }
+}
+
+/// A degraded document parse collapses to one `document` placeholder symbol,
+/// so matching it against a successfully parsed side would report every key on
+/// that side as a removal. That is a lie: the keys were not deleted, the new
+/// document just could not be read. Replace all key-level deltas for that file
+/// with a single whole-document change. Removals in this state are never
+/// breaking, so `--fail-on breaking` cannot fire on unparseable input.
+fn collapse_degraded_documents(
+    changes: &mut Vec<Change>,
+    container_changes: &mut Vec<ContainerChange>,
+    old_symbols: &[Symbol],
+    new_symbols: &[Symbol],
+    context: &MatchContext,
+) {
+    if context.degraded_files.is_empty() {
+        return;
+    }
+    let mut handled: HashSet<(String, String)> = HashSet::new();
+    for degraded in &context.degraded_files {
+        if !Language::from_extension(degraded)
+            .map(Language::is_document)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        // Resolve the other side of a whole-file rename, if any.
+        let old_path = context
+            .file_moves
+            .iter()
+            .find(|(_, new_path)| *new_path == degraded)
+            .map(|(old_path, _)| old_path.clone())
+            .unwrap_or_else(|| degraded.clone());
+        let new_path = context
+            .file_moves
+            .get(degraded)
+            .cloned()
+            .unwrap_or_else(|| degraded.clone());
+        if !handled.insert((old_path.clone(), new_path.clone())) {
+            continue;
+        }
+
+        changes.retain(|change| {
+            !change
+                .old
+                .as_ref()
+                .map(|location| location.file == old_path || location.file == new_path)
+                .unwrap_or(false)
+                && !change
+                    .new
+                    .as_ref()
+                    .map(|location| location.file == old_path || location.file == new_path)
+                    .unwrap_or(false)
+        });
+        container_changes.retain(|change| {
+            !change
+                .old
+                .as_ref()
+                .map(|location| location.file == old_path || location.file == new_path)
+                .unwrap_or(false)
+                && !change
+                    .new
+                    .as_ref()
+                    .map(|location| location.file == old_path || location.file == new_path)
+                    .unwrap_or(false)
+        });
+
+        let old_span = document_span(old_symbols, &old_path);
+        let new_span = document_span(new_symbols, &new_path);
+        let (kind, old, new) = match (old_span, new_span) {
+            (Some(range), Some(new_range)) => (
+                ChangeType::Modify,
+                Some(document_location(&old_path, range)),
+                Some(document_location(&new_path, new_range)),
+            ),
+            (None, Some(new_range)) => (
+                ChangeType::Add,
+                None,
+                Some(document_location(&new_path, new_range)),
+            ),
+            (Some(range), None) => (
+                ChangeType::Remove,
+                Some(document_location(&old_path, range)),
+                None,
+            ),
+            (None, None) => continue,
+        };
+
+        let mut attributes = BTreeMap::new();
+        attributes.insert("breaking".to_string(), Value::Bool(false));
+        attributes.insert("public".to_string(), Value::Bool(true));
+        attributes.insert("whole_document".to_string(), Value::Bool(true));
+        let confidence = 0.69;
+        changes.push(Change {
+            id: format!(
+                "chg_{}",
+                short_hash(&format!(
+                    "document:{}:{}:{}",
+                    old_path,
+                    new_path,
+                    kind.as_str()
+                ))
+            ),
+            kind,
+            symbol_kind: SymbolKind::Module,
+            name: "document".to_string(),
+            old,
+            new,
+            confidence,
+            confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
+            evidence: vec!["parse_degraded".to_string(), "whole_document".to_string()],
+            attributes,
+            hunks: Vec::new(),
+            hunks_truncated: false,
+            impact: None,
+            role: None,
+        });
+    }
+}
+
+/// Whole-side range for a document. A degraded side carries one `document`
+/// symbol over the whole file; a healthy side carries one symbol per leaf, so
+/// use the widest end line and start at line 1.
+fn document_span(symbols: &[Symbol], file: &str) -> Option<SourceRange> {
+    let mut end_line = 0u32;
+    let mut found = false;
+    for symbol in symbols.iter().filter(|symbol| symbol.file == file) {
+        found = true;
+        end_line = end_line.max(symbol.range.end_line);
+    }
+    found.then(|| SourceRange {
+        start_line: 1,
+        start_column: 1,
+        end_line: end_line.max(1),
+        end_column: 1,
+    })
+}
+
+fn document_location(file: &str, range: SourceRange) -> Location {
+    Location {
+        file: file.to_string(),
+        qualified_name: "document".to_string(),
+        range,
+        branch: None,
     }
 }
 

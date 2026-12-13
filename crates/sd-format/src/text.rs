@@ -18,11 +18,13 @@ pub fn render(response: &DiffResponse) -> String {
     let _ = writeln!(out, "detail {}", response.detail.as_str());
     let _ = writeln!(
         out,
-        "coverage seen={} parsed={} skipped={} degraded={} excluded={}{}",
+        "coverage seen={} parsed={} skipped={} degraded={} generated={} manifest_files={} excluded={}{}",
         response.coverage.files_seen,
         response.coverage.files_parsed,
         response.coverage.files_skipped,
         response.coverage.files_degraded,
+        response.coverage.generated_files,
+        response.coverage.manifest_only_files,
         response.coverage.excluded_files,
         if response.coverage.manifest_only {
             " (manifest only; nothing parsed)"
@@ -90,6 +92,56 @@ pub fn render(response: &DiffResponse) -> String {
     if let Some(commit) = &response.commit {
         let short = commit.chars().take(12).collect::<String>();
         let _ = writeln!(out, "commit {short}");
+    }
+    if let Some(aggregates) = &response.aggregates {
+        let _ = writeln!(
+            out,
+            "aggregate changes={} files={} breaking={} group_by={}{}",
+            aggregates.changes,
+            aggregates.files,
+            aggregates.breaking,
+            aggregates.group_by,
+            if aggregates.groups_truncated {
+                " (groups truncated)"
+            } else {
+                ""
+            }
+        );
+        let roles = aggregates
+            .by_role
+            .iter()
+            .map(|role| format!("{}={}", role.role.as_str(), role.changes))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !roles.is_empty() {
+            let _ = writeln!(out, "  roles {roles}");
+        }
+        let kinds = aggregates
+            .by_kind
+            .iter()
+            .map(|kind| format!("{}={}", kind.kind.as_str(), kind.changes))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !kinds.is_empty() {
+            let _ = writeln!(out, "  kinds {kinds}");
+        }
+        for group in aggregates.groups.iter().take(40) {
+            let role = group.role.map(|role| role.as_str()).unwrap_or("");
+            let kinds = group
+                .kinds
+                .iter()
+                .map(|kind| format!("{}={}", kind.kind.as_str(), kind.changes))
+                .collect::<Vec<_>>()
+                .join(",");
+            let _ = writeln!(
+                out,
+                "  {:<40} {:>4} changes  breaking={:<3} role={:<9} {kinds}",
+                group.key, group.changes, group.breaking, role
+            );
+        }
+        if aggregates.groups.len() > 40 {
+            let _ = writeln!(out, "  … {} more groups", aggregates.groups.len() - 40);
+        }
     }
     if let Some(pagination) = &response.pagination {
         let _ = writeln!(

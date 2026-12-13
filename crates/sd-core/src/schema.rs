@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::model::{ContainerKind, Language, SourceRange, SymbolKind};
 
-pub const SCHEMA_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: &str = "1.3";
 
 /// How much of the semantic detail the caller asked for.
 ///
@@ -16,6 +16,9 @@ pub const SCHEMA_VERSION: &str = "1.2";
 pub enum Detail {
     Manifest,
     Summary,
+    /// Aggregates only: no change rows, no hunks, no impact. The full change
+    /// set is still matched and counted, then projected into `aggregates`.
+    Digest,
     #[default]
     Full,
 }
@@ -25,7 +28,33 @@ impl Detail {
         match self {
             Detail::Manifest => "manifest",
             Detail::Summary => "summary",
+            Detail::Digest => "digest",
             Detail::Full => "full",
+        }
+    }
+
+    /// True when this response contains no per-change rows.
+    pub fn is_projection(self) -> bool {
+        matches!(self, Detail::Manifest | Detail::Digest)
+    }
+}
+
+/// Primary grouping for `--detail digest` aggregates.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupBy {
+    #[default]
+    File,
+    Role,
+    Kind,
+}
+
+impl GroupBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GroupBy::File => "file",
+            GroupBy::Role => "role",
+            GroupBy::Kind => "kind",
         }
     }
 }
@@ -121,6 +150,12 @@ pub struct Options {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub public_only: bool,
+    /// Keep only these symbol kinds (empty = all kinds).
+    pub kinds: Vec<crate::model::SymbolKind>,
+    /// Drop these symbol kinds after matching.
+    pub exclude_kinds: Vec<crate::model::SymbolKind>,
+    /// Primary grouping for digest aggregates.
+    pub group_by: GroupBy,
     pub max_file_bytes: usize,
     /// Response detail level. `Manifest` does not parse and never reports
     /// semantic changes.
@@ -154,6 +189,9 @@ impl Default for Options {
             include: Vec::new(),
             exclude: Vec::new(),
             public_only: false,
+            kinds: Vec::new(),
+            exclude_kinds: Vec::new(),
+            group_by: GroupBy::File,
             max_file_bytes: 2 * 1024 * 1024,
             detail: Detail::Full,
             snippets: true,
@@ -189,6 +227,10 @@ pub struct DiffResponse {
     pub warnings: Vec<Warning>,
     /// Exact accounting of which changed files were parsed and which were not.
     pub coverage: Coverage,
+    /// Whole-set aggregates computed before paging. Always present for
+    /// semantic detail levels; the compact digest projection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregates: Option<Aggregates>,
     /// Present when `changes` or `container_changes` were paged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pagination: Option<Pagination>,
@@ -410,6 +452,12 @@ pub struct Coverage {
     /// Parsed files with syntax errors. These are parsed (reported with
     /// reduced confidence), not skipped.
     pub files_degraded: usize,
+    /// Subset of `files_skipped` that is generated build output/lockfiles. A
+    /// generated skip is deliberate, not an unparsed source file.
+    pub generated_files: usize,
+    /// Changed files listed by `--stat`. Nothing was parsed by design, so this
+    /// is not `files_skipped`.
+    pub manifest_only_files: usize,
     /// Bounded list of skipped files, each with a machine-readable reason.
     pub skipped: Vec<SkippedFile>,
     /// True when `skipped` was clipped by `max_skipped_files`.
@@ -479,6 +527,8 @@ pub enum SkipReason {
     NotRegularFile,
     /// `--stat` did not parse the file by design.
     ManifestOnly,
+    /// Generated artefact skipped by default (`--include-generated` keeps it).
+    Generated,
 }
 
 impl SkipReason {
@@ -490,6 +540,7 @@ impl SkipReason {
             SkipReason::ReadError => "read_error",
             SkipReason::NotRegularFile => "not_regular_file",
             SkipReason::ManifestOnly => "manifest_only",
+            SkipReason::Generated => "generated",
         }
     }
 }
@@ -626,7 +677,7 @@ pub struct FileChange {
 
 /// Coarse purpose of a changed file. This is a path heuristic, not a build
 /// graph: it labels the common cases and returns `None` for unknown files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileRole {
     Source,
@@ -634,6 +685,9 @@ pub enum FileRole {
     Docs,
     Migration,
     Config,
+    /// Build output, lockfiles, compiled artefacts: tracked but not meant to
+    /// be reviewed as source.
+    Generated,
 }
 
 impl FileRole {
@@ -644,11 +698,72 @@ impl FileRole {
             FileRole::Docs => "docs",
             FileRole::Migration => "migration",
             FileRole::Config => "config",
+            FileRole::Generated => "generated",
         }
     }
 }
 
-/// Classify a changed path as source, test, docs, migration or config.
+/// True for paths whose content is produced by a tool rather than written for
+/// review. Kept deliberately conservative: lockfiles, build metadata, minified
+/// bundles, source maps and generated-code directories.
+pub fn is_generated(path: &str) -> bool {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    const LOCKFILES: &[&str] = &[
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+        "cargo.lock",
+        "poetry.lock",
+        "pipfile.lock",
+        "composer.lock",
+        "gemfile.lock",
+        "go.sum",
+        "flake.lock",
+        "packages.lock.json",
+        "pubspec.lock",
+        "mix.lock",
+        "podfile.lock",
+        "gradle.lockfile",
+    ];
+    if LOCKFILES.contains(&name) {
+        return true;
+    }
+    if name.ends_with(".tsbuildinfo")
+        || name.ends_with(".min.js")
+        || name.ends_with(".min.css")
+        || name.ends_with(".map")
+        || name.ends_with(".generated.ts")
+        || name.ends_with(".generated.tsx")
+        || name.ends_with(".generated.js")
+        || name.ends_with(".g.dart")
+        || name.ends_with(".pb.go")
+        || name.ends_with("_pb2.py")
+        || name.ends_with("_pb2_grpc.py")
+        || name.ends_with(".designer.cs")
+    {
+        return true;
+    }
+    let components: Vec<&str> = lower.split('/').collect();
+    components.iter().any(|component| {
+        matches!(
+            *component,
+            "node_modules"
+                | "generated"
+                | "__generated__"
+                | "dist"
+                | "coverage"
+                | ".next"
+                | ".nuxt"
+        )
+    })
+}
+
+/// Classify a changed path as source, test, docs, migration, config or
+/// generated.
 pub fn file_role(path: &str) -> Option<FileRole> {
     if path.is_empty() {
         return None;
@@ -666,16 +781,8 @@ pub fn file_role(path: &str) -> Option<FileRole> {
     {
         return Some(FileRole::Migration);
     }
-    if components.iter().any(|component| {
-        matches!(
-            *component,
-            "test" | "tests" | "__tests__" | "spec" | "specs" | "testing" | "fixtures"
-        )
-    }) || [".test.", ".spec.", "_test.", "_spec.", "test_", "spec_"]
-        .iter()
-        .any(|marker| name.contains(marker))
-    {
-        return Some(FileRole::Test);
+    if is_generated(path) {
+        return Some(FileRole::Generated);
     }
     if lower.ends_with(".md")
         || lower.ends_with(".markdown")
@@ -695,6 +802,17 @@ pub fn file_role(path: &str) -> Option<FileRole> {
         )
     {
         return Some(FileRole::Docs);
+    }
+    if components.iter().any(|component| {
+        matches!(
+            *component,
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "testing" | "fixtures"
+        )
+    }) || [".test.", ".spec.", "_test.", "_spec.", "test_", "spec_"]
+        .iter()
+        .any(|marker| name.contains(marker))
+    {
+        return Some(FileRole::Test);
     }
     if matches!(
         name.rsplit('.').next().unwrap_or(""),
@@ -720,6 +838,50 @@ pub fn file_role(path: &str) -> Option<FileRole> {
         return Some(FileRole::Source);
     }
     None
+}
+
+/// `up`/`down` for a paired SQL migration file, `None` otherwise.
+pub fn migration_direction(path: &str) -> Option<&'static str> {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    if lower.ends_with(".up.sql") || lower.ends_with(".up.psql") {
+        Some("up")
+    } else if lower.ends_with(".down.sql") || lower.ends_with(".down.psql") {
+        Some("down")
+    } else {
+        None
+    }
+}
+
+/// Migration pair name without the direction and extension, for example
+/// `060_watch_gsd_double` from `060_watch_gsd_double.up.sql`.
+pub fn migration_name(path: &str) -> Option<String> {
+    let normalized = path.replace('\\', "/");
+    let name = normalized.rsplit('/').next()?;
+    let lower = name.to_ascii_lowercase();
+    for suffix in [".up.sql", ".down.sql", ".up.psql", ".down.psql"] {
+        if lower.ends_with(suffix) {
+            return Some(name[..name.len() - suffix.len()].to_string());
+        }
+    }
+    None
+}
+
+/// Attach `direction` and the `migration` pair descriptor to a change or file
+/// change when the path is a paired up/down migration.
+pub fn annotate_migration(attributes: &mut BTreeMap<String, Value>, path: &str) {
+    let Some(direction) = migration_direction(path) else {
+        return;
+    };
+    attributes.insert(
+        "direction".to_string(),
+        Value::String(direction.to_string()),
+    );
+    if let Some(name) = migration_name(path) {
+        attributes.insert(
+            "migration".to_string(),
+            json!({"name": name, "direction": direction}),
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -779,6 +941,194 @@ impl ChangeCounts {
         self.containers = container_changes.len();
         self
     }
+}
+
+/// One symbol-kind bucket in a diff aggregate.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct KindAggregate {
+    pub kind: SymbolKind,
+    pub changes: usize,
+    pub breaking: usize,
+}
+
+/// One file-role bucket in a diff aggregate.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RoleAggregate {
+    pub role: FileRole,
+    pub changes: usize,
+    pub breaking: usize,
+}
+
+/// One group in the primary digest projection.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct GroupAggregate {
+    /// File path, role or symbol kind, depending on `group_by`.
+    pub key: String,
+    pub changes: usize,
+    pub breaking: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<FileRole>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<KindAggregate>,
+}
+
+/// Whole-set aggregates computed before paging. This is what makes a compact
+/// digest possible when `changes` itself is paged or suppressed.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Aggregates {
+    /// Semantic changes in the whole filtered set, not just the returned page.
+    pub changes: usize,
+    /// Distinct files those changes belong to.
+    pub files: usize,
+    pub breaking: usize,
+    pub group_by: &'static str,
+    pub by_role: Vec<RoleAggregate>,
+    pub by_kind: Vec<KindAggregate>,
+    /// Primary projection selected by `--group-by`.
+    pub groups: Vec<GroupAggregate>,
+    pub groups_truncated: bool,
+}
+
+/// Aggregate the full change set before pagination. `max_groups` bounds only
+/// the primary `groups` projection; `by_kind`/`by_role` are bounded by their
+/// small cardinality and always returned whole.
+pub fn compute_aggregates(changes: &[Change], group_by: GroupBy, max_groups: usize) -> Aggregates {
+    let mut by_kind: BTreeMap<SymbolKind, (usize, usize)> = BTreeMap::new();
+    let mut by_role: BTreeMap<FileRole, (usize, usize)> = BTreeMap::new();
+    let mut files: BTreeMap<String, FileAggregateState> = BTreeMap::new();
+    let mut breaking_total = 0usize;
+    for change in changes {
+        let breaking = change
+            .attributes
+            .get("breaking")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if breaking {
+            breaking_total += 1;
+        }
+        let kind = by_kind.entry(change.symbol_kind).or_default();
+        kind.0 += 1;
+        kind.1 += usize::from(breaking);
+        if let Some(role) = change.role {
+            let role = by_role.entry(role).or_default();
+            role.0 += 1;
+            role.1 += usize::from(breaking);
+        }
+        let file = change
+            .new
+            .as_ref()
+            .or(change.old.as_ref())
+            .map(|location| location.file.clone())
+            .unwrap_or_default();
+        let state = files.entry(file).or_default();
+        state.changes += 1;
+        state.breaking += usize::from(breaking);
+        if state.role.is_none() {
+            state.role = change.role;
+        }
+        let kind = state.kinds.entry(change.symbol_kind).or_default();
+        *kind += 1;
+    }
+
+    let mut by_kind: Vec<KindAggregate> = by_kind
+        .into_iter()
+        .map(|(kind, (changes, breaking))| KindAggregate {
+            kind,
+            changes,
+            breaking,
+        })
+        .collect();
+    by_kind.sort_by(|left, right| {
+        right
+            .changes
+            .cmp(&left.changes)
+            .then_with(|| left.kind.as_str().cmp(right.kind.as_str()))
+    });
+    let mut by_role: Vec<RoleAggregate> = by_role
+        .into_iter()
+        .map(|(role, (changes, breaking))| RoleAggregate {
+            role,
+            changes,
+            breaking,
+        })
+        .collect();
+    by_role.sort_by(|left, right| {
+        right
+            .changes
+            .cmp(&left.changes)
+            .then_with(|| left.role.as_str().cmp(right.role.as_str()))
+    });
+
+    let distinct_files = files.len();
+    let mut groups: Vec<GroupAggregate> = match group_by {
+        GroupBy::Kind => by_kind
+            .iter()
+            .map(|kind| GroupAggregate {
+                key: kind.kind.as_str().to_string(),
+                changes: kind.changes,
+                breaking: kind.breaking,
+                role: None,
+                kinds: Vec::new(),
+            })
+            .collect(),
+        GroupBy::Role => by_role
+            .iter()
+            .map(|role| GroupAggregate {
+                key: role.role.as_str().to_string(),
+                changes: role.changes,
+                breaking: role.breaking,
+                role: Some(role.role),
+                kinds: Vec::new(),
+            })
+            .collect(),
+        GroupBy::File => files
+            .into_iter()
+            .map(|(file, state)| GroupAggregate {
+                key: file,
+                changes: state.changes,
+                breaking: state.breaking,
+                role: state.role,
+                kinds: state
+                    .kinds
+                    .into_iter()
+                    .map(|(kind, changes)| KindAggregate {
+                        kind,
+                        changes,
+                        breaking: 0,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    // Groups are keyed; sort by size so the noisy files come first.
+    groups.sort_by(|left, right| {
+        right
+            .changes
+            .cmp(&left.changes)
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    let groups_truncated = groups.len() > max_groups;
+    if groups_truncated {
+        groups.truncate(max_groups);
+    }
+    Aggregates {
+        changes: changes.len(),
+        files: distinct_files,
+        breaking: breaking_total,
+        group_by: group_by.as_str(),
+        by_role,
+        by_kind,
+        groups,
+        groups_truncated,
+    }
+}
+
+#[derive(Default)]
+struct FileAggregateState {
+    changes: usize,
+    breaking: usize,
+    role: Option<FileRole>,
+    kinds: BTreeMap<SymbolKind, usize>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -933,9 +1283,21 @@ pub struct Warning {
 
 impl Warning {
     pub fn parse_degraded(file: &str) -> Self {
+        Self::parse_degraded_with(file, None)
+    }
+
+    /// Include the parser's own explanation (for example a line:column) when
+    /// the adapter supplied one.
+    pub fn parse_degraded_with(file: &str, detail: Option<&str>) -> Self {
+        let message = match detail.map(str::trim).filter(|detail| !detail.is_empty()) {
+            Some(detail) => format!("{detail}; semantic matches are capped below the high-confidence bucket"),
+            None => format!(
+                "parser reported syntax errors or an incomplete parse in {file}; semantic matches are capped below the high-confidence bucket"
+            ),
+        };
         Self {
             code: "parse_degraded".to_string(),
-            message: format!("tree-sitter reported syntax errors in {file}; semantic matches are capped to medium confidence"),
+            message,
             file: Some(file.to_string()),
             symbol: None,
         }
@@ -992,8 +1354,15 @@ impl DiffResponse {
             stats,
             warnings,
             coverage,
+            aggregates: None,
             pagination: None,
         }
+    }
+
+    /// Attach whole-set aggregates computed before paging.
+    pub fn with_aggregates(mut self, aggregates: Aggregates) -> Self {
+        self.aggregates = Some(aggregates);
+        self
     }
 
     /// Record exact coverage, then refresh the summary and risk reasons so a
@@ -1015,7 +1384,7 @@ impl DiffResponse {
             self.stats.lines_changed,
             &self.coverage,
         );
-        if self.coverage.files_skipped > 0 {
+        if self.coverage.files_skipped > self.coverage.generated_files {
             self.risk
                 .reasons
                 .retain(|reason| reason != "no_semantic_changes");
@@ -1023,6 +1392,11 @@ impl DiffResponse {
             if self.risk.level == RiskLevel::Low {
                 self.risk.level = RiskLevel::Medium;
             }
+        }
+        if self.coverage.generated_files > 0 {
+            self.risk
+                .reasons
+                .push("generated_files_skipped".to_string());
         }
         if self.coverage.excluded_files > 0 {
             self.risk
@@ -1043,8 +1417,12 @@ impl DiffResponse {
         self.detail = Detail::Manifest;
         self.coverage = coverage;
         self.coverage.manifest_only = true;
+        self.coverage.manifest_only_files = self.coverage.files_seen;
+        self.coverage.files_skipped = 0;
+        self.coverage.skipped.clear();
+        self.coverage.skipped_truncated = false;
         self.stats.files_parsed = 0;
-        self.stats.files_skipped = self.coverage.files_seen;
+        self.stats.files_skipped = 0;
         self.summary = build_summary(
             0,
             0,
@@ -1126,10 +1504,21 @@ pub fn build_summary(
             )
         };
         if coverage.files_skipped > 0 && !coverage.manifest_only {
-            text.push_str(&format!(
-                "; {} unparsed and not analyzed (see coverage)",
-                files_label(coverage.files_skipped)
-            ));
+            let unparsed = coverage
+                .files_skipped
+                .saturating_sub(coverage.generated_files);
+            if unparsed > 0 {
+                text.push_str(&format!(
+                    "; {} unparsed and not analyzed (see coverage)",
+                    files_label(unparsed)
+                ));
+            }
+            if coverage.generated_files > 0 {
+                text.push_str(&format!(
+                    "; {} generated skipped",
+                    files_label(coverage.generated_files)
+                ));
+            }
         }
         text.push_str(&format!(" ({} changed)", lines_label(lines_changed)));
         if coverage.excluded_files > 0 {
@@ -1147,10 +1536,21 @@ pub fn build_summary(
         lines_label(lines_changed)
     );
     if coverage.files_skipped > 0 {
-        text.push_str(&format!(
-            "; {} unparsed (see coverage)",
-            files_label(coverage.files_skipped)
-        ));
+        let unparsed = coverage
+            .files_skipped
+            .saturating_sub(coverage.generated_files);
+        if unparsed > 0 {
+            text.push_str(&format!(
+                "; {} unparsed (see coverage)",
+                files_label(unparsed)
+            ));
+        }
+        if coverage.generated_files > 0 {
+            text.push_str(&format!(
+                "; {} generated skipped",
+                files_label(coverage.generated_files)
+            ));
+        }
     }
     if coverage.excluded_files > 0 {
         text.push_str(&format!(
@@ -1204,7 +1604,9 @@ impl ErrorResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_role, FileRole};
+    use super::{
+        annotate_migration, file_role, is_generated, migration_direction, migration_name, FileRole,
+    };
 
     #[test]
     fn file_roles_classify_the_common_paths() {
@@ -1221,6 +1623,8 @@ mod tests {
         );
         assert_eq!(file_role("__tests__/App.tsx"), Some(FileRole::Test));
         assert_eq!(file_role("README.md"), Some(FileRole::Docs));
+        assert_eq!(file_role("fixtures/README.md"), Some(FileRole::Docs));
+        assert_eq!(file_role("tests/README.md"), Some(FileRole::Docs));
         assert_eq!(file_role("prisma/schema.prisma"), Some(FileRole::Config));
         assert_eq!(file_role("docs/agents.md"), Some(FileRole::Docs));
         assert_eq!(
@@ -1234,11 +1638,38 @@ mod tests {
         assert_eq!(file_role("Cargo.toml"), Some(FileRole::Config));
         assert_eq!(file_role("config/app.yaml"), Some(FileRole::Config));
         assert_eq!(file_role("package.json"), Some(FileRole::Config));
+        assert_eq!(file_role("package-lock.json"), Some(FileRole::Generated));
+        assert_eq!(file_role("Cargo.lock"), Some(FileRole::Generated));
+        assert_eq!(file_role("dist/app.js"), Some(FileRole::Generated));
+        assert!(is_generated("mcp/package-lock.json"));
+        assert!(is_generated("tsconfig.tsbuildinfo"));
+        assert!(!is_generated("src/app.ts"));
         assert_eq!(
             file_role(".github/workflows/ci.yml"),
             Some(FileRole::Config)
         );
         assert_eq!(file_role("notes.txt"), None);
         assert_eq!(file_role(""), None);
+    }
+
+    #[test]
+    fn paired_migrations_are_labelled_up_or_down() {
+        assert_eq!(
+            migration_direction("db/migrations/060_watch_gsd_double.up.sql"),
+            Some("up")
+        );
+        assert_eq!(
+            migration_direction("db/migrations/060_watch_gsd_double.down.sql"),
+            Some("down")
+        );
+        assert_eq!(migration_direction("db/migrations/001_init.sql"), None);
+        assert_eq!(
+            migration_name("db/migrations/060_watch_gsd_double.up.sql").as_deref(),
+            Some("060_watch_gsd_double")
+        );
+        let mut attributes = std::collections::BTreeMap::new();
+        annotate_migration(&mut attributes, "db/migrations/060_watch_gsd_double.up.sql");
+        assert_eq!(attributes["direction"], "up");
+        assert_eq!(attributes["migration"]["name"], "060_watch_gsd_double");
     }
 }

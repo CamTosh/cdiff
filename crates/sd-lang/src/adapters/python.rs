@@ -53,7 +53,11 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
     } else {
         ParseQuality::Ok
     };
+    let mut warnings = Vec::new();
     if parse_quality == ParseQuality::Degraded {
+        if let Some((line, column)) = crate::common::first_syntax_error(root) {
+            warnings.push(format!("{path}: syntax error at line {line}:{column}"));
+        }
         for symbol in &mut symbols {
             symbol.parse_quality = ParseQuality::Degraded;
         }
@@ -65,7 +69,7 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
         source,
         symbols,
         parse_quality,
-        Vec::new(),
+        warnings,
     )
 }
 

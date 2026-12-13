@@ -15,7 +15,7 @@
   including untracked files in a worktree comparison. A no-change result is
   always qualified by parsed/unparsed counts; read `coverage` and `detail`
   before trusting a negative.
-- **Stable**: JSON is the contract, schema `1.2` is additive over `1.1`.
+- **Stable**: JSON is the contract, schema `1.3` is additive over `1.2`.
   TOON is the token-efficient projection of the same data.
 - **Fast**: one process, no daemon, no state, no Rust at runtime.
 
@@ -66,8 +66,9 @@ A copy is in [`examples/mcp-config.json`](../examples/mcp-config.json).
 The server exposes `diff_worktree`, `diff_range`, `diff_manifest`, `diff_files`
 and `references`. `diff_manifest` is the cheap first call; `references` answers
 "who uses this symbol?" before editing. The diff tools default to TOON and
-accept `detail`, `impact`, `limit`, `offset`, `snippets` and `public_only`;
-`references` accepts `symbol`, `repo`, `sites` and `format`. Its JSON payload is
+accept `detail`, `impact`, `limit`, `offset`, `snippets`, `public_only`, `kind`,
+`exclude_kind`, `include_generated` and `group_by`; `references` accepts
+`symbol`, `repo`, `sites` and `format`. Its JSON payload is
 [refs-v1.schema.json](schema/refs-v1.schema.json); it is not a `DiffResponse`.
 
 ### 2. Agent instructions
@@ -88,6 +89,12 @@ instructions) so the tool is the obvious choice before `git diff`:
   It lists changed files without parsing.
 - For the semantic view: `cdiff --format toon --limit 40`.
   Read `coverage`: `files_skipped > 0` means the negative is not complete.
+  Generated files are skipped by default and listed with `reason: "generated"`;
+  pass `--include-generated` only when their content matters.
+- On a large commit, start with `cdiff --detail digest --exclude-kind field`
+  (add `--format toon`): it returns whole-set `aggregates` by file, role and
+  kind with no change rows. Then page only the files or kinds that matter with
+  `--kind`, `--exclude-kind` or `-- <path>`.
 - After a rename: check each change's `impact`. `status: references_found`
   means stale text remains; open the listed sites. Impact is indexed by
   default; `method: "text_scan"` means you asked for `--impact repo`.
@@ -97,7 +104,13 @@ instructions) so the tool is the obvious choice before `git diff`:
   `coverage.excluded` (the paths) and `coverage.excluded_files` (the count).
 - Reference sites are classified `code`, `comment`, `string` and `doc`; read
   `code_references` and `text_references` separately.
-- Use `--fail-on breaking` in CI to fail on breaking public changes.
+- Member references are qualified. For `Store.cookie`, the scan counts
+  `Store.cookie`, member access (`.cookie`, `?.cookie`, `Type::cookie`,
+  `->cookie`) and bare mentions in the declaring file; same-named locals in
+  other files do not count. Top-level names still use the whole-tree scan.
+- Use `--fail-on breaking` in CI to fail on breaking public changes;
+  `--fail-on unparsed` also fails on unparsed or degraded source, and
+  `--fail-on stale-refs` fails when a rename/removal still has references.
 ```
 
 ### 3. Alias (optional)
@@ -146,12 +159,13 @@ cdiff --old before.ts --new after.ts --language typescript
 
 | Field | Meaning |
 |---|---|
-| `detail` | `manifest`, `summary` or `full`. A manifest did not parse anything. |
+| `detail` | `manifest`, `summary`, `digest` or `full`. A manifest did not parse anything; a digest returns only `aggregates`. |
 | `changes[]` | Symbol-level add/remove/rename/move/modify. |
 | `changes[].hunks[]` | Changed line ranges plus capped `removed`/`added` lines. Sub-function granularity. |
 | `changes[].impact` | `stale_references` or `call_sites`, with `status`, `scope`, `references`, `code_references`, `text_references` and capped `sites`. `method` is `index` (default) or `text_scan` (`--impact repo`); indexed sites are classified `code`, `comment`, `string` or `doc`. |
-| `changes[].role`, `file_changes[].role` | `source`, `test`, `docs`, `migration` or `config` (path heuristic), so a docs-only or migration-only change is explicit. |
-| `coverage` | `files_seen`, `files_parsed`, `files_skipped`, `files_degraded`, bounded `skipped[]` with reasons, the applied `scope`, `excluded_files` plus a bounded `excluded[]` path list, `manifest_only`, and the impact search scope. |
+| `changes[].role`, `file_changes[].role` | `source`, `test`, `docs`, `migration`, `config` or `generated` (path heuristic), so a docs-only or migration-only change is explicit. |
+| `coverage` | `files_seen`, `files_parsed`, `files_skipped`, `files_degraded`, `generated_files`, bounded `skipped[]` with reasons, the applied `scope`, `excluded_files` plus a bounded `excluded[]` path list, `manifest_only`, `manifest_only_files`, and the impact search scope. |
+| `aggregates` | Whole-set totals computed before paging: `changes`, `files`, `breaking`, `by_role`, `by_kind` and `groups` (the primary `--group-by file\|role\|kind` projection, with per-group kind counts). Use it to reason about a paged or digest response without fetching every row. |
 | `pagination` | Present when `changes`, `container_changes` or `file_changes` rows were paged: per-collection `total`, `returned`, `has_more`, `next_offset`. `pagination.files` counts `file_changes` rows, not every changed file; `coverage.files_seen` is the full changed-file count. |
 | `stats` | Files parsed/skipped, insertions/deletions, per-phase timings. |
 | `risk` | Evidence list. `unparsed_changed_files` and `path_scope_excluded_files` mean the negative is incomplete. |
@@ -170,7 +184,7 @@ multi-line values.
 | Code | Meaning |
 |---:|---|
 | 0 | Success. |
-| 1 | `--fail-on changes` or `--fail-on breaking` matched. The response is already on stdout. |
+| 1 | `--fail-on changes\|breaking\|unparsed\|stale-refs` matched. The response is already on stdout. |
 | 2 | Invalid usage or request. |
 | 3 | Git or file access error, including a file above `--max-file-bytes`. |
 | 4 | Internal error. |
@@ -179,7 +193,9 @@ multi-line values.
 ## Trust rules
 
 1. `coverage.files_skipped > 0` or `coverage.excluded_files > 0` means the
-   response is a partial view. It is never presented as complete.
+   response is a partial view. `generated_files` is the deliberate subset of
+   skipped files (lockfiles/build output); `files_skipped - generated_files`
+   is the unparsed remainder. It is never presented as complete.
 2. `detail: manifest` means no semantic claim was made. Worktree manifests
    include untracked files; `--staged` does not, because untracked files are
    not in the index.
@@ -195,4 +211,9 @@ multi-line values.
 5. `hunks[].truncated` and `hunks_truncated` mean output was capped, not that
    the change is smaller than it is.
 6. `stats.files_changed = coverage.files_seen`; `stats.files_parsed` is the
-   number that actually contributed semantics.
+   number that actually contributed semantics. A manifest has
+   `coverage.files_skipped = 0`, `coverage.manifest_only_files = files_seen` and
+   no `skipped[]` table: nothing was skipped, nothing was parsed.
+7. `--detail digest` makes no per-change claims beyond `aggregates`; it is a
+   projection of a full match, not a manifest. `--kind`/`--exclude-kind`
+   filter that match before aggregation and paging.

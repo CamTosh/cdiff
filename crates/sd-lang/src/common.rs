@@ -449,3 +449,22 @@ fn is_ident_kind(kind: &str) -> bool {
             | "nil"
     )
 }
+
+/// First syntax error (or missing token) position, 1-based, for a degraded
+/// parse warning. Returns `None` when the tree parses cleanly.
+pub fn first_syntax_error(root: Node<'_>) -> Option<(u32, u32)> {
+    fn visit(node: Node<'_>) -> Option<(u32, u32)> {
+        if node.is_error() || node.is_missing() {
+            let position = node.start_position();
+            return Some((position.row as u32 + 1, position.column as u32 + 1));
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if let Some(found) = visit(child) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    root.has_error().then(|| visit(root)).flatten()
+}

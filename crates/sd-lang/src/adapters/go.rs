@@ -47,20 +47,17 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
     } else {
         ParseQuality::Ok
     };
+    let mut warnings = Vec::new();
     if parse_quality == ParseQuality::Degraded {
+        if let Some((line, column)) = crate::common::first_syntax_error(root) {
+            warnings.push(format!("{path}: syntax error at line {line}:{column}"));
+        }
         for symbol in &mut symbols {
             symbol.parse_quality = ParseQuality::Degraded;
         }
     }
     crate::common::dedupe_symbols(&mut symbols);
-    FileUnit::new(
-        path,
-        Language::Go,
-        source,
-        symbols,
-        parse_quality,
-        Vec::new(),
-    )
+    FileUnit::new(path, Language::Go, source, symbols, parse_quality, warnings)
 }
 
 fn walk_top_level(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol>) {

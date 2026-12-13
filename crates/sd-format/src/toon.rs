@@ -19,6 +19,15 @@ struct ToonReport<'a> {
     coverage: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<String>,
+    /// Whole-set totals for the filtered change set, before paging.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aggregates: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    agg_kind: Vec<AggKindRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    agg_role: Vec<AggRoleRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    agg_group: Vec<AggGroupRow<'a>>,
     files: Vec<FileRow<'a>>,
     changes: Vec<ChangeRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -49,6 +58,29 @@ struct ToonReport<'a> {
 struct FileRow<'a> {
     id: usize,
     path: &'a str,
+}
+
+#[derive(Serialize)]
+struct AggKindRow<'a> {
+    kind: &'a str,
+    changes: usize,
+    breaking: usize,
+}
+
+#[derive(Serialize)]
+struct AggRoleRow<'a> {
+    role: &'a str,
+    changes: usize,
+    breaking: usize,
+}
+
+#[derive(Serialize)]
+struct AggGroupRow<'a> {
+    key: &'a str,
+    role: &'a str,
+    changes: usize,
+    breaking: usize,
+    kinds: String,
 }
 
 #[derive(Serialize)]
@@ -423,16 +455,70 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         format!(" scope={}", response.coverage.scope.join(","))
     };
     let coverage = format!(
-        "seen={} parsed={} skipped={} degraded={} excluded={} manifest={} skipped_truncated={}{}",
+        "seen={} parsed={} skipped={} degraded={} generated={} manifest={} manifest_files={} excluded={} skipped_truncated={}{}",
         response.coverage.files_seen,
         response.coverage.files_parsed,
         response.coverage.files_skipped,
         response.coverage.files_degraded,
-        response.coverage.excluded_files,
+        response.coverage.generated_files,
         response.coverage.manifest_only,
+        response.coverage.manifest_only_files,
+        response.coverage.excluded_files,
         response.coverage.skipped_truncated,
         scope
     );
+
+    let (aggregates, agg_kind, agg_role, agg_group) = match &response.aggregates {
+        Some(aggregates) => (
+            Some(format!(
+                "changes={} files={} breaking={} group_by={}{}",
+                aggregates.changes,
+                aggregates.files,
+                aggregates.breaking,
+                aggregates.group_by,
+                if aggregates.groups_truncated {
+                    " groups_truncated=true"
+                } else {
+                    ""
+                }
+            )),
+            aggregates
+                .by_kind
+                .iter()
+                .map(|kind| AggKindRow {
+                    kind: kind.kind.as_str(),
+                    changes: kind.changes,
+                    breaking: kind.breaking,
+                })
+                .collect(),
+            aggregates
+                .by_role
+                .iter()
+                .map(|role| AggRoleRow {
+                    role: role.role.as_str(),
+                    changes: role.changes,
+                    breaking: role.breaking,
+                })
+                .collect(),
+            aggregates
+                .groups
+                .iter()
+                .map(|group| AggGroupRow {
+                    key: &group.key,
+                    role: group.role.map(|role| role.as_str()).unwrap_or(""),
+                    changes: group.changes,
+                    breaking: group.breaking,
+                    kinds: group
+                        .kinds
+                        .iter()
+                        .map(|kind| format!("{}={}", kind.kind.as_str(), kind.changes))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                })
+                .collect(),
+        ),
+        None => (None, Vec::new(), Vec::new(), Vec::new()),
+    };
 
     let page = response.pagination.as_ref().map(|pagination| {
         let mut text = format!(
@@ -589,8 +675,18 @@ pub fn render(response: &DiffResponse) -> Result<String> {
                 response.stats.lines_changed,
                 response.stats.latency_ms
             );
-            if response.stats.files_skipped > 0 {
-                summary.push_str(&format!(", {} unparsed", response.stats.files_skipped));
+            let unparsed = response
+                .stats
+                .files_skipped
+                .saturating_sub(response.coverage.generated_files);
+            if unparsed > 0 {
+                summary.push_str(&format!(", {unparsed} unparsed"));
+            }
+            if response.coverage.generated_files > 0 {
+                summary.push_str(&format!(
+                    ", {} generated skipped",
+                    response.coverage.generated_files
+                ));
             }
             summary
         },
@@ -610,6 +706,10 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         detail: response.detail.as_str(),
         coverage,
         page,
+        aggregates,
+        agg_kind,
+        agg_role,
+        agg_group,
         files,
         changes,
         container_changes,

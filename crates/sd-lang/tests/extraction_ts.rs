@@ -832,3 +832,50 @@ fn constant_rename_is_a_rename_and_value_change_is_a_modify() {
     assert_eq!(change.kind, ChangeType::Modify);
     assert!(aspects(change).iter().any(|aspect| aspect == "body"));
 }
+
+#[test]
+fn export_type_star_does_not_degrade_the_file() {
+    let unit = parse(
+        Language::TypeScript,
+        "worker.ts",
+        "export type * from \"./types\";\nexport type * as ns from \"./ns\";\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        unit.parse_quality,
+        sd_core::model::ParseQuality::Ok,
+        "treesitter 0.23 lacks `export type *`; it must not poison the file"
+    );
+    assert_eq!(symbol(&unit, "x").name, "x");
+}
+
+#[test]
+fn variance_annotations_do_not_degrade_the_file() {
+    let unit = parse(
+        Language::TypeScript,
+        "types.ts",
+        "interface Box<in T, out U> {\n  value: T;\n}\nexport type Alias<in T> = Box<T, string>;\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        unit.parse_quality,
+        sd_core::model::ParseQuality::Ok,
+        "variance annotations are type-system metadata, not syntax errors"
+    );
+    assert_eq!(symbol(&unit, "Box").name, "Box");
+    assert_eq!(symbol(&unit, "Box.value").name, "value");
+    assert_eq!(symbol(&unit, "x").name, "x");
+}
+
+#[test]
+fn type_arguments_on_tagged_templates_do_not_degrade_the_file() {
+    let unit = parse(
+        Language::TypeScript,
+        "reports/worker.ts",
+        "const row = await db.queryRow<{\n  id: string;\n  attempt: number;\n}>`\n  SELECT id FROM analyses\n`;\nconst next = await db.queryRow<{ fn: (x: number) => string }>`\n  SELECT 1\n`;\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        unit.parse_quality,
+        sd_core::model::ParseQuality::Ok,
+        "type arguments on a tagged template are valid TypeScript"
+    );
+    assert_eq!(symbol(&unit, "x").name, "x");
+}

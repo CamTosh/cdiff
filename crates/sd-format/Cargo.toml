@@ -12,7 +12,7 @@ categories = ['development-tools']
 
 [dependencies]
 anyhow.workspace = true
-sd-core = { version = "0.2.0", path = "../sd-core" }
+sd-core = { version = "0.3.0", path = "../sd-core" }
 serde.workspace = true
 serde_json.workspace = true
 toon-format = { version = "0.7", default-features = false }

@@ -193,13 +193,16 @@ attributes, metadata, stats and warnings. Schema minor versions are additive:
 1.1 adds `container_changes`, `counts.containers` and
 `stats.container_changes`; 1.2 adds `detail`, `coverage`, `changes[].hunks`,
 `changes[].impact`, `pagination`, document formats and per-file manifest
-counts.
+counts; 1.3 adds the `digest` detail level, whole-set `aggregates`,
+`--kind`/`--exclude-kind`, generated-file skipping (`generated` role,
+`coverage.generated_files`, `manifest_only_files`) and migration direction
+attributes.
 
 TOON is a compact projection for LLM prompts, not a second contract. It
 flattens the response into tabular arrays:
 
 - `files` once, with numeric IDs;
-- one row per change;
+- one row per change, or `aggregates` rows instead at `detail: digest`;
 - optional `container_changes`, `renames` and `signatures` tables;
 - optional `commit` SHA for a single-commit range.
 

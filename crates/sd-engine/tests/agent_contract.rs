@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sd_core::schema::{Detail, DiffRequest, ImpactMode, ImpactStatus, Options, RequestSource};
@@ -54,11 +55,16 @@ fn write(path: &Path, contents: &str) {
 }
 
 fn setup() -> TempRepo {
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("cdiff-agent-{}-{unique}", std::process::id()));
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "cdiff-agent-{}-{unique}-{sequence}",
+        std::process::id()
+    ));
     fs::create_dir_all(&path).unwrap();
     let init = Command::new("git")
         .arg("init")
@@ -378,4 +384,61 @@ fn agent_contract_has_hunks_impact_coverage_manifest_scope_and_pages() {
         .warnings
         .iter()
         .any(|warning| warning.code == "path_scope_split_rename"));
+}
+
+#[test]
+fn git_diff_honours_public_only() {
+    if !git_available() {
+        eprintln!("git is not available; skipping");
+        return;
+    }
+    let repo = setup();
+    let api = repo.path.join("src/api.ts");
+    write(
+        &api,
+        "export function getUser(id: string) {\n  return db.find(id);\n}\n\nexport function saveUser(user: string) {\n  return db.save(user);\n}\n\nfunction internalOne() {\n  return 1;\n}\n",
+    );
+    git(&repo.path, &["add", "-A"]);
+    git(&repo.path, &["commit", "-qm", "private-one"]);
+    write(
+        &api,
+        "export function getUser(id: string) {\n  return db.find(id);\n}\n\nexport function saveUser(user: string) {\n  return db.save(user);\n}\n\nfunction internalTwo() {\n  return 1;\n}\n",
+    );
+    git(&repo.path, &["add", "-A"]);
+    git(&repo.path, &["commit", "-qm", "private-two"]);
+
+    let all = Engine::execute(request(
+        &repo.path,
+        Options {
+            impact: ImpactMode::Off,
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+    assert!(
+        all.changes
+            .iter()
+            .any(|change| change.name == "internalTwo"),
+        "{:?}",
+        all.changes
+    );
+
+    let public = Engine::execute(request(
+        &repo.path,
+        Options {
+            impact: ImpactMode::Off,
+            public_only: true,
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+    assert!(
+        public
+            .changes
+            .iter()
+            .all(|change| change.name != "internalTwo"),
+        "--public-only must drop private symbol changes: {:?}",
+        public.changes
+    );
+    assert!(public.changes.is_empty(), "{:?}", public.changes);
 }

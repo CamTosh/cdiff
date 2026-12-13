@@ -243,7 +243,11 @@ pub(crate) fn parse<S: ClikeSpec>(spec: &S, path: &str, source: &str) -> FileUni
     } else {
         ParseQuality::Ok
     };
+    let mut warnings = Vec::new();
     if parse_quality == ParseQuality::Degraded {
+        if let Some((line, column)) = crate::common::first_syntax_error(root) {
+            warnings.push(format!("{path}: syntax error at line {line}:{column}"));
+        }
         for symbol in &mut walker.symbols {
             symbol.parse_quality = ParseQuality::Degraded;
         }
@@ -259,7 +263,7 @@ pub(crate) fn parse<S: ClikeSpec>(spec: &S, path: &str, source: &str) -> FileUni
         symbols,
         containers,
         parse_quality,
-        Vec::new(),
+        warnings,
     )
 }
 

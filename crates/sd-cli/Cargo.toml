@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-sd-core = { version = "0.2.0", path = "../sd-core" }
-sd-engine = { version = "0.2.0", path = "../sd-engine" }
-sd-format = { version = "0.2.0", path = "../sd-format" }
+sd-core = { version = "0.3.0", path = "../sd-core" }
+sd-engine = { version = "0.3.0", path = "../sd-engine" }
+sd-format = { version = "0.3.0", path = "../sd-format" }
 serde_json.workspace = true

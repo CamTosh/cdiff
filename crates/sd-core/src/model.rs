@@ -185,7 +185,7 @@ impl std::str::FromStr for Language {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolKind {
     Function,
@@ -219,6 +219,49 @@ impl SymbolKind {
             SymbolKind::Macro => "macro",
         }
     }
+}
+
+impl std::str::FromStr for SymbolKind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "function" | "functions" | "fn" => Ok(SymbolKind::Function),
+            "method" | "methods" => Ok(SymbolKind::Method),
+            "class" | "classes" => Ok(SymbolKind::Class),
+            "interface" | "interfaces" => Ok(SymbolKind::Interface),
+            "type" | "type_alias" | "alias" => Ok(SymbolKind::TypeAlias),
+            "struct" | "structs" => Ok(SymbolKind::Struct),
+            "enum" | "enums" => Ok(SymbolKind::Enum),
+            "const" | "consts" | "constant" | "constants" => Ok(SymbolKind::Const),
+            "var" | "vars" | "variable" | "variables" => Ok(SymbolKind::Var),
+            "module" | "modules" | "namespace" => Ok(SymbolKind::Module),
+            "field" | "fields" | "property" | "properties" => Ok(SymbolKind::Field),
+            "macro" | "macros" => Ok(SymbolKind::Macro),
+            other => Err(format!(
+                "unknown symbol kind `{other}` (expected function, method, class, interface, type, struct, enum, const, var, module, field or macro)"
+            )),
+        }
+    }
+}
+
+/// Parse one comma-separated kind list, preserving order and dropping
+/// duplicates.
+pub fn parse_symbol_kinds(values: &[String]) -> Result<Vec<SymbolKind>, String> {
+    let mut kinds = Vec::new();
+    for value in values {
+        for part in value
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            let kind: SymbolKind = part.parse()?;
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    Ok(kinds)
 }
 
 /// Structured declaration metadata that is part of the public API but is not

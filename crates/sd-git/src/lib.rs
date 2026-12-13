@@ -382,12 +382,16 @@ impl GitEntry {
         };
         let role =
             sd_core::schema::file_role(new_path.as_deref().or(old_path.as_deref()).unwrap_or(""));
+        let mut attributes = BTreeMap::new();
+        if let Some(path) = new_path.as_deref().or(old_path.as_deref()) {
+            sd_core::schema::annotate_migration(&mut attributes, path);
+        }
         Some(FileChange {
             kind,
             old_path,
             new_path,
             confidence: 1.0,
-            attributes: BTreeMap::new(),
+            attributes,
             insertions: None,
             deletions: None,
             role,
@@ -593,12 +597,16 @@ impl ManifestEntry {
             _ => return None,
         };
         let role = sd_core::schema::file_role(self.display_path());
+        let mut attributes = BTreeMap::new();
+        if let Some(path) = new_path.as_deref().or(old_path.as_deref()) {
+            sd_core::schema::annotate_migration(&mut attributes, path);
+        }
         Some(FileChange {
             kind,
             old_path,
             new_path,
             confidence: 1.0,
-            attributes: BTreeMap::new(),
+            attributes,
             insertions: Some(self.insertions),
             deletions: Some(self.deletions),
             role,

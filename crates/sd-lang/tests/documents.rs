@@ -172,18 +172,62 @@ fn invalid_json_is_degraded_and_never_silently_empty() {
         "{:?}",
         response.warnings
     );
-    assert!(
-        !response.changes.is_empty(),
-        "a malformed document must still show a whole-document change"
-    );
-    assert!(
-        response
-            .changes
-            .iter()
-            .any(|change| change.name == "document"),
-        "{:?}",
+    assert_eq!(
+        response.changes.len(),
+        1,
+        "a malformed document is one whole-document change: {:?}",
         response.changes
     );
+    let change = &response.changes[0];
+    assert_eq!(change.name, "document");
+    assert_eq!(change.kind, ChangeType::Modify);
+    assert_eq!(
+        change.attributes.get("breaking").and_then(|v| v.as_bool()),
+        Some(false)
+    );
+    assert_eq!(response.counts.breaking, 0);
+}
+
+#[test]
+fn malformed_json_does_not_report_old_keys_as_breaking_removals() {
+    let old = "{\n  \"name\": \"app\",\n  \"age\": 3,\n  \"debug\": true\n}\n";
+    let new = "{\n  \"name\": \"app\",\n  \"age\": 3,\n  \"debug\": true\n";
+    let response = diff(Language::Json, old, new, "truncated.json");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![(ChangeType::Modify, "document")],
+        "degraded parses collapse to one document change: {names:?}"
+    );
+    assert_eq!(response.counts.remove, 0);
+    assert_eq!(response.counts.breaking, 0);
+    assert!(
+        response.changes[0]
+            .evidence
+            .iter()
+            .any(|evidence| evidence == "whole_document"),
+        "{:?}",
+        response.changes[0].evidence
+    );
+}
+
+#[test]
+fn trailing_json_content_is_one_whole_document_change() {
+    let old = "{\n  \"name\": \"app\",\n  \"age\": 3\n}\n";
+    let new = "{\n  \"name\": \"app\",\n  \"age\": 3\n}\n{\"trailing\": true}\n";
+    let response = diff(Language::Json, old, new, "package.json");
+    assert_eq!(response.coverage.files_degraded, 1);
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert_eq!(names, vec![(ChangeType::Modify, "document")], "{names:?}");
+    assert_eq!(response.counts.breaking, 0);
 }
 
 #[test]

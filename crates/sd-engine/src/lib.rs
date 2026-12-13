@@ -11,7 +11,9 @@ use sd_core::impact::{
 };
 use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
 use sd_core::model::{Container, Language, ParseQuality, Symbol};
-use sd_core::pipeline::{build_response, line_stats_full, InputTimings};
+use sd_core::pipeline::{
+    build_response, line_stats_full, retain_kinds, retain_public, InputTimings,
+};
 use sd_core::schema::{
     Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode, ImpactSite,
     ImpactStatus, Options, ReferenceKind, RefsResponse, RequestSource, SkipReason, SkippedFile,
@@ -124,6 +126,7 @@ struct ParsedGitFile {
     warnings: Vec<Warning>,
     degraded_files: Vec<String>,
     degraded: bool,
+    generated: bool,
     lines_changed: usize,
     diff_hunks: usize,
     insertions: usize,
@@ -149,12 +152,25 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         warnings: Vec::new(),
         degraded_files: Vec::new(),
         degraded: false,
+        generated: false,
         lines_changed: 0,
         diff_hunks: 0,
         insertions: 0,
         deletions: 0,
         skipped: None,
     };
+
+    if sd_core::schema::is_generated(display_path) {
+        result.generated = true;
+        if !options.include_generated {
+            fill_line_stats(&mut result, pair);
+            result.skipped = Some(SkippedFile {
+                path: display_path.to_string(),
+                reason: SkipReason::Generated,
+            });
+            return result;
+        }
+    }
 
     let Some(language) = Language::from_extension(display_path) else {
         if pair_sides_too_large(pair, options.max_file_bytes) {
@@ -245,7 +261,10 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
     result.language = Some(language);
     if let Some(unit) = old_unit {
         if unit.parse_quality == ParseQuality::Degraded {
-            result.warnings.push(Warning::parse_degraded(old_path));
+            result.warnings.push(Warning::parse_degraded_with(
+                old_path,
+                unit.warnings.first().map(String::as_str),
+            ));
             result.degraded_files.push(old_path.to_string());
             result.degraded = true;
         }
@@ -255,7 +274,10 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
     }
     if let Some(unit) = new_unit {
         if unit.parse_quality == ParseQuality::Degraded {
-            result.warnings.push(Warning::parse_degraded(new_path));
+            result.warnings.push(Warning::parse_degraded_with(
+                new_path,
+                unit.warnings.first().map(String::as_str),
+            ));
             result.degraded_files.push(new_path.to_string());
             result.degraded = true;
         }
@@ -392,7 +414,9 @@ impl Engine {
         );
         response.detail = options.detail;
         apply_inline_impact(&mut response, new_source, &new_path, options);
-        response.pagination = paginate(&mut response, options);
+        if options.detail != Detail::Digest {
+            response.pagination = paginate(&mut response, options);
+        }
         Ok(response)
     }
 
@@ -450,6 +474,7 @@ impl Engine {
         let mut deletions = 0usize;
         let mut files_parsed = 0usize;
         let mut files_degraded = 0usize;
+        let mut generated_files = 0usize;
         let mut dependency_changes = Vec::new();
 
         for parsed in parsed_files {
@@ -460,6 +485,9 @@ impl Engine {
             }
             if parsed.degraded {
                 files_degraded += 1;
+            }
+            if parsed.generated {
+                generated_files += 1;
             }
             if let Some(language) = parsed.language {
                 files_parsed += 1;
@@ -506,6 +534,12 @@ impl Engine {
             options,
             &context,
         );
+        retain_kinds(&mut result.changes, options);
+        if options.public_only {
+            retain_public(&mut result.changes, &mut result.container_changes);
+        }
+        let aggregates =
+            sd_core::schema::compute_aggregates(&result.changes, options.group_by, 1000);
         let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
         // Attach hunks while the sources are still owned by `git_diff`.
@@ -527,7 +561,9 @@ impl Engine {
             })
             .collect();
         let detail_start = Instant::now();
-        attach_hunks(&mut result.changes, &hunk_sources, options);
+        if options.detail != Detail::Digest {
+            attach_hunks(&mut result.changes, &hunk_sources, options);
+        }
         let detail_ms = detail_start.elapsed().as_secs_f64() * 1000.0;
 
         let mut excluded_paths: Vec<String> = Vec::new();
@@ -618,6 +654,8 @@ impl Engine {
             files_parsed,
             files_skipped: git_diff.pairs.len().saturating_sub(files_parsed),
             files_degraded,
+            generated_files,
+            manifest_only_files: 0,
             skipped,
             skipped_truncated: false,
             scope: spec.paths.clone(),
@@ -676,15 +714,22 @@ impl Engine {
             stats,
             warnings,
         )
-        .with_coverage(coverage);
+        .with_coverage(coverage)
+        .with_aggregates(aggregates);
         if languages.len() > 1 {
             response.language = "mixed".to_string();
         } else if languages.is_empty() {
             response.language = "unknown".to_string();
         }
         response.commit = git_diff.commit;
+        if options.detail == Detail::Digest {
+            response.changes.clear();
+            response.container_changes.clear();
+        }
         response.detail = options.detail;
-        response.pagination = paginate(&mut response, options);
+        if options.detail != Detail::Digest {
+            response.pagination = paginate(&mut response, options);
+        }
         Ok(response)
     }
 
@@ -732,6 +777,11 @@ impl Engine {
             .unwrap_or(symbol)
             .trim()
             .to_string();
+        let qualifier = symbol
+            .rsplit_once('.')
+            .map(|(parent, _)| parent.rsplit('.').next().unwrap_or(parent))
+            .filter(|parent| !parent.is_empty())
+            .map(str::to_string);
         if pattern.is_empty() {
             return Err(EngineError::invalid(
                 format!("`{symbol}` has no searchable identifier"),
@@ -770,7 +820,29 @@ impl Engine {
         let mut text_references = 0usize;
         let mut sites: Vec<ImpactSite> = Vec::new();
         for (path, source) in &read.files {
+            // A qualified lookup asks for one member of one container. A file
+            // that never mentions the container cannot be using that member as
+            // `Container.member`, so it is not a candidate for this member.
+            let container_mentioned = qualifier
+                .as_deref()
+                .map(|parent| sd_core::impact::contains_identifier(source, parent))
+                .unwrap_or(true);
+            if !container_mentioned {
+                continue;
+            }
             for hit in indexed_hits(path, source, std::slice::from_ref(&pattern)) {
+                if !sd_core::impact::matches_reference(
+                    &hit.text,
+                    &pattern,
+                    qualifier.as_deref(),
+                    // In a file that mentions the container, a bare member
+                    // name can be an object-literal key for that type, so it
+                    // is kept; outside those files only qualified/member
+                    // access counts.
+                    container_mentioned,
+                ) {
+                    continue;
+                }
                 match hit.kind {
                     ReferenceKind::Code => code_references += 1,
                     ReferenceKind::Comment | ReferenceKind::String | ReferenceKind::Doc => {
@@ -804,7 +876,13 @@ impl Engine {
             "lexical whole-repo index; matches the identifier name, classified as code, comment, string or doc; not a type-checked call graph",
         );
         if symbol != pattern {
-            note.push_str(&format!("; searched the leaf `{pattern}` of `{symbol}`"));
+            note.push_str(&format!(
+                "; searched the leaf `{pattern}` of `{symbol}`, counting `{symbol}` and member access (`.{pattern}`) only in files that mention the container"
+            ));
+        } else if references > 20 {
+            note.push_str(
+                "; this is an unqualified name, so every same-named declaration or member matches; pass `Type.member` to qualify by container",
+            );
         }
         Ok(RefsResponse {
             schema_version: sd_core::schema::SCHEMA_VERSION.to_string(),
@@ -936,22 +1014,21 @@ fn manifest_response(
         .iter()
         .filter_map(|entry| entry.file_change())
         .collect();
-    let skipped: Vec<SkippedFile> = manifest
+    let generated_files = manifest
         .entries
         .iter()
-        .take(options.max_skipped_files)
-        .map(|entry| SkippedFile {
-            path: entry.display_path().to_string(),
-            reason: SkipReason::ManifestOnly,
-        })
-        .collect();
+        .filter(|entry| sd_core::schema::is_generated(entry.display_path()))
+        .count();
     let coverage = Coverage {
         files_seen: manifest.entries.len(),
         files_parsed: 0,
-        files_skipped: manifest.entries.len(),
+        // A manifest did not skip anything: it deliberately did not parse.
+        files_skipped: 0,
         files_degraded: 0,
-        skipped,
-        skipped_truncated: manifest.entries.len() > options.max_skipped_files,
+        generated_files,
+        manifest_only_files: manifest.entries.len(),
+        skipped: Vec::new(),
+        skipped_truncated: false,
         scope: scope.to_vec(),
         excluded_files: manifest.excluded_files,
         excluded: manifest

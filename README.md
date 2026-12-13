@@ -55,10 +55,10 @@ curl -fsSL https://raw.githubusercontent.com/CamTosh/cdiff/main/scripts/install.
   | sh -s -- --bin all
 ```
 
-The installer detects macOS/Linux and x86_64/arm64. If no asset exists for the
-platform it prints the cargo fallback. Windows binaries are attached to each
-GitHub release as `cdiff-<target>.tar.gz`; use those or cargo. With a Rust
-toolchain:
+The installer detects macOS, Linux and Windows (Git Bash/MSYS2) and
+x86_64/arm64. Windows releases are `.zip`; the installer extracts them with
+`unzip`, PowerShell or `tar`. If no asset exists for the platform it prints the
+cargo fallback. With a Rust toolchain:
 
 ```bash
 cargo install cdiff          # CLI
@@ -341,7 +341,7 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 240 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 49-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- 253 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 49-case real fixture corpus, 71 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
 - changed-hunk, snippet-cap, pagination, impact-check, honest-coverage, baseline and pre-edit-reference tests, plus document-format (JSON/YAML/TOML/Markdown/SQL/Prisma) tests, including an end-to-end throwaway-git-repository contract test;
 - C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
@@ -444,7 +444,10 @@ cdiff refs User.fetch --format json --sites 50
 
 Sites are classified `code`, `comment`, `string` or `doc`, and the response
 reports `code_references` and `text_references` separately. It is a name-level
-scan, not a type-checked call graph.
+scan, not a type-checked call graph. Member names are qualified: for
+`Store.cookie` the scan counts `Store.cookie`, member access (`.cookie`,
+`?.cookie`, `Type::cookie`, `->cookie`) and bare mentions in the declaring
+file, so same-named locals elsewhere do not inflate the count.
 
 ## Risk and filtering
 
@@ -475,6 +478,37 @@ candidates are marked in `attributes.ambiguous` and lower the confidence.
 Use `--public-only` (HTTP `public_only=true`, MCP `public_only: true`) to keep
 only changes to public symbols. Path filtering is already available with
 `-- <path>` / repeated `path`.
+
+### Digests, kinds and generated files
+
+A large commit can produce hundreds of field-level changes. For review, ask for
+the compact projection instead of paging through rows:
+
+```bash
+cdiff <range> --detail digest --exclude-kind field --impact off
+```
+
+`--detail digest` still parses and matches the whole set, then returns
+`changes: []` plus `aggregates`:
+
+- `aggregates.changes`, `.files`, `.breaking` are whole-set totals;
+- `by_kind` and `by_role` break the set down without paging;
+- `groups` is the primary breakdown selected by `--group-by file|role|kind`
+  (default `file`), with per-group kind counts. Groups are bounded (1000) and
+  truncation is reported.
+
+`--kind function,const` and `--exclude-kind field` filter the matched set (and
+therefore the aggregates) before paging; HTTP and MCP accept `kind`,
+`exclude_kind` and `group_by`. `--detail summary` is still a normal paged
+response, just without snippets and impact.
+
+Generated files (lockfiles, `*.tsbuildinfo`, minified bundles, source maps,
+`dist/`, `coverage/`, `node_modules/`, generated-code directories) are skipped
+by default in git comparisons and reported as `coverage.skipped[]` with
+`reason: "generated"`; `coverage.generated_files` counts them and
+`file_role` labels them `generated`. Pass `--include-generated`
+(`include_generated=true` in HTTP, `include_generated` in MCP) to analyze them.
+Inline `--old`/`--new` comparisons always analyze the explicit input.
 
 ## Agent integration
 
@@ -513,11 +547,13 @@ cdiff --format json --from HEAD~10 --to HEAD
   every changed file. Truncation is reported,
   never silent.
 - Every response has `coverage`: `files_seen`, `files_parsed`,
-  `files_skipped`, `files_degraded`, a bounded `skipped[]` list with reasons,
-  the applied path `scope`, `excluded_files` and a bounded `excluded[]` path list.
-  A summary that reports no
-  semantic changes always states how many files were parsed and how many were
-  not analyzed.
+  `files_skipped`, `files_degraded`, `generated_files`, a bounded `skipped[]`
+  list with reasons, the applied path `scope`, `excluded_files` and a bounded
+  `excluded[]` path list. A summary that reports no semantic changes always
+  states how many files were parsed and how many were not analyzed.
+- `--stat` is honest about being a manifest: `coverage.files_skipped` is `0`,
+  `coverage.skipped[]` is empty (nothing was skipped), and
+  `coverage.manifest_only_files` reports the listed files.
 - Renames, removals and signature changes carry `impact`: the default
   whole-tree lexical index (`method: "index"`) or a plain textual scan
   (`method: "text_scan"` with `--impact repo`) for stale references or call
@@ -526,23 +562,25 @@ cdiff --format json --from HEAD~10 --to HEAD
   `code`, `comment`, `string` or `doc`. `status: "no_references_found"` means
   the search found none; it is not a type-checker proof.
 - `changes[].role` and `file_changes[].role` are `source`, `test`, `docs`,
-  `migration` or `config` (path heuristic; absent for unknown files), so a
-  docs-only or migration-only change is explicit rather than looking like
-  routine code.
-- `--fail-on breaking` makes CI exit 1 after printing the response when a
-  public breaking change exists.
+  `migration`, `config` or `generated` (path heuristic; absent for unknown
+  files), so a docs-only or migration-only change is explicit rather than
+  looking like routine code. Paired SQL migrations carry
+  `attributes.direction: up|down` and `attributes.migration: {name, direction}`.
+- `--fail-on changes|breaking|unparsed|stale-refs` makes CI exit 1 after
+  printing the response when the condition matches. Generated skips do not
+  count as unparsed.
 
 Example TOON output (trimmed):
 
 ```text
-v: "1.2"
+v: "1.3"
 lang: typescript
 summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
 risk_reasons[2]: breaking_public_change,unparsed_changed_files
 counts: add=1 remove=0 rename=1 moved=0 modify=0 breaking=1 containers=0
 detail: full
-coverage: seen=3 parsed=2 skipped=1 degraded=0 excluded=0 manifest=false skipped_truncated=false
+coverage: seen=3 parsed=2 skipped=1 degraded=0 generated=0 manifest=false manifest_files=0 excluded=0 skipped_truncated=false
 changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags,role}:
   1,rename,fn,getUser,2,1,2,1,97,B,source
   2,add,const,extra,0,0,3,5,100,x,source
@@ -602,7 +640,10 @@ curl 'http://127.0.0.1:8787/v1/refs?symbol=getUser&repo=.&format=toon'
 | `--merge-base` | `merge_base=true` |
 | `--min-confidence` | `min_confidence` |
 | `--public-only` | `public_only=true` |
-| `--stat` / `--detail` | `detail=manifest\|summary\|full` |
+| `--kind` / `--exclude-kind` | `kind=function,const` / `exclude_kind=field` |
+| `--group-by` | `group_by=file\|role\|kind` |
+| `--include-generated` | `include_generated=true` |
+| `--stat` / `--detail` | `detail=manifest\|summary\|digest\|full` |
 | `--impact` | `impact=off\|changed\|indexed\|repo` |
 | `--limit` / `--offset` | `limit` / `offset` |
 | `--snippet-lines` / `--max-hunks` | `snippet_lines` / `max_hunks` |

@@ -43,9 +43,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+EXE=""
+WINDOWS=0
 case "$(uname -s)" in
   Darwin) OS="apple-darwin" ;;
   Linux) OS="unknown-linux-gnu" ;;
+  MINGW*|MSYS*|CYGWIN*) OS="pc-windows-msvc"; EXE=".exe"; WINDOWS=1 ;;
   *)
     echo "cdiff: no prebuilt binary for $(uname -s)." >&2
     echo "Build from source instead: cargo install cdiff cdiff-mcp cdiff-api" >&2
@@ -62,6 +65,21 @@ case "$(uname -m)" in
     exit 2
     ;;
 esac
+
+# Optional overrides exist for CI and for testing the Windows branch on a Unix
+# host; normal installs need neither.
+OS="${CDIFF_OS:-$OS}"
+ARCH="${CDIFF_ARCH:-$ARCH}"
+if [[ "$OS" == "pc-windows-msvc" ]]; then
+  EXE=".exe"
+  WINDOWS=1
+fi
+
+if [[ "$WINDOWS" -eq 1 && "$ARCH" != "x86_64" ]]; then
+  echo "cdiff: Windows releases are x86_64 only (this is $ARCH)." >&2
+  echo "Build from source instead: cargo install cdiff cdiff-mcp cdiff-api" >&2
+  exit 2
+fi
 
 TARGET="${ARCH}-${OS}"
 
@@ -93,6 +111,27 @@ fetch() {
   fi
 }
 
+extract_archive() {
+  local archive="$1" dest="$2"
+  case "$archive" in
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$archive" -d "$dest"
+      elif command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+        powershell.exe -NoProfile -NonInteractive -Command \
+          "Expand-Archive -LiteralPath '$(cygpath -w "$archive")' -DestinationPath '$(cygpath -w "$dest")' -Force" >/dev/null
+      elif tar -xf "$archive" -C "$dest" 2>/dev/null; then
+        :
+      else
+        return 1
+      fi
+      ;;
+    *)
+      tar -xzf "$archive" -C "$dest"
+      ;;
+  esac
+}
+
 mkdir -p "$INSTALL_DIR"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -101,28 +140,36 @@ installed=0
 for name in "${bins[@]}"; do
   mkdir -p "$tmp/$name"
   archive=""
-  for suffix in tar.gz tgz; do
+  for suffix in tar.gz tgz zip; do
     candidate="$tmp/$name.$suffix"
-    if fetch "$BASE/${name}-${TARGET}.$suffix" "$candidate"; then
+    if fetch "$BASE/${name}-${TARGET}.$suffix" "$candidate" 2>/dev/null; then
       archive="$candidate"
       break
     fi
   done
   if [[ -z "$archive" ]]; then
-    echo "cdiff: no prebuilt $name for $TARGET (tried .tar.gz and .tgz)" >&2
+    echo "cdiff: no prebuilt $name for $TARGET (tried .tar.gz, .tgz and .zip)" >&2
     continue
   fi
-  if ! tar -xzf "$archive" -C "$tmp/$name"; then
-    echo "cdiff: $name archive is not a readable tar.gz" >&2
+  if ! extract_archive "$archive" "$tmp/$name"; then
+    echo "cdiff: $name archive could not be extracted" >&2
     continue
   fi
-  binary="$(find "$tmp/$name" -type f -name "$name" -print | head -n 1 || true)"
+  binary="$(find "$tmp/$name" -type f -name "$name$EXE" -print | head -n 1 || true)"
+  if [[ -z "$binary" ]]; then
+    binary="$(find "$tmp/$name" -type f -name "$name" -print | head -n 1 || true)"
+  fi
   if [[ -z "$binary" ]]; then
     echo "cdiff: archive for $name did not contain the binary" >&2
     continue
   fi
-  install -m 0755 "$binary" "$INSTALL_DIR/$name"
-  echo "installed $INSTALL_DIR/$name"
+  if command -v install >/dev/null 2>&1; then
+    install -m 0755 "$binary" "$INSTALL_DIR/$name$EXE"
+  else
+    cp "$binary" "$INSTALL_DIR/$name$EXE"
+    chmod +x "$INSTALL_DIR/$name$EXE"
+  fi
+  echo "installed $INSTALL_DIR/$name$EXE"
   installed=$((installed + 1))
 done
 

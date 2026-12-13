@@ -94,8 +94,17 @@ fn parse_with_language(
     parser
         .set_language(&grammar)
         .expect("failed to load JavaScript/TypeScript grammar");
+    // tree-sitter-typescript 0.23 does not know two valid TypeScript-only
+    // constructs. Neither declares a symbol, so blank them byte-for-byte before
+    // parsing; extraction still reads the original source through the tree's
+    // (unchanged) byte offsets.
+    let parse_source = if language == Language::JavaScript {
+        source.to_string()
+    } else {
+        parseable_typescript(source)
+    };
     let tree = parser
-        .parse(source, None)
+        .parse(&parse_source, None)
         .expect("tree-sitter returned no tree");
     let root = tree.root_node();
     let mut cursor = root.walk();
@@ -146,7 +155,11 @@ fn parse_with_language(
     } else {
         ParseQuality::Ok
     };
+    let mut warnings = Vec::new();
     if parse_quality == ParseQuality::Degraded {
+        if let Some((line, column)) = crate::common::first_syntax_error(root) {
+            warnings.push(format!("{path}: syntax error at line {line}:{column}"));
+        }
         for symbol in &mut extraction.symbols {
             symbol.parse_quality = ParseQuality::Degraded;
         }
@@ -162,7 +175,7 @@ fn parse_with_language(
         symbols,
         containers,
         parse_quality,
-        Vec::new(),
+        warnings,
     )
 }
 
@@ -1283,3 +1296,197 @@ const CAPABILITIES_JAVASCRIPT: Capabilities = Capabilities {
     generics: Support::NotApplicable,
     containers: Support::NotApplicable,
 };
+
+/// Rewrite the two valid TypeScript constructs that tree-sitter-typescript
+/// 0.23 reports as syntax errors. Every replacement is the same number of bytes
+/// (ASCII space for ASCII byte), so tree-sitter's byte offsets still address the
+/// original source, which extraction keeps using.
+fn parseable_typescript(source: &str) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    blank_export_type_star(&mut bytes);
+    blank_variance_annotations(&mut bytes);
+    blank_tagged_template_type_arguments(&mut bytes);
+    String::from_utf8(bytes).expect("space replacement kept UTF-8")
+}
+
+/// `db.queryRow<{ id: string }>\`...\`` (type arguments on a tagged template)
+/// is valid TypeScript but tree-sitter-typescript 0.23 reports the backtick as
+/// an error. The type arguments are type-only metadata, so blank them and let
+/// the tagged template parse normally.
+fn blank_tagged_template_type_arguments(bytes: &mut [u8]) {
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'<' {
+            index += 1;
+            continue;
+        }
+        let callee_ok = index > 0
+            && (is_ident_byte(bytes[index - 1]) || matches!(bytes[index - 1], b')' | b']' | b'>'));
+        if !callee_ok {
+            index += 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut close = index;
+        let mut balanced = false;
+        while close < bytes.len() {
+            match bytes[close] {
+                b'<' => depth += 1,
+                b'>' => {
+                    // `=>` inside an object/function type is not a closing
+                    // angle bracket.
+                    if close > index && bytes[close - 1] == b'=' {
+                        close += 1;
+                        continue;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        balanced = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            close += 1;
+        }
+        if !balanced {
+            index += 1;
+            continue;
+        }
+        let mut after = close + 1;
+        while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+            after += 1;
+        }
+        if bytes.get(after) == Some(&b'`') {
+            for byte in &mut bytes[index..=close] {
+                *byte = b' ';
+            }
+            index = after;
+        } else {
+            index += 1;
+        }
+    }
+}
+
+/// `export type * from "./x";` and `export type * as ns from "./x";` declare no
+/// symbols. Blank the statement so the parser does not flag the file; the
+/// separate textual import extractor still sees the original source.
+fn blank_export_type_star(bytes: &mut [u8]) {
+    const PREFIX: &[u8] = b"export type *";
+    let mut line_start = 0;
+    while line_start < bytes.len() {
+        let line_end = bytes[line_start..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map(|offset| line_start + offset)
+            .unwrap_or(bytes.len());
+        let mut start = line_start;
+        while start < line_end && matches!(bytes[start], b' ' | b'\t' | b'\r') {
+            start += 1;
+        }
+        let boundary_ok = bytes
+            .get(start + PREFIX.len())
+            .map(|&byte| !is_ident_byte(byte))
+            .unwrap_or(true);
+        if boundary_ok && bytes[start..].starts_with(PREFIX) {
+            let end = bytes[start..line_end]
+                .iter()
+                .position(|&byte| byte == b';')
+                .map(|offset| start + offset + 1)
+                .unwrap_or(line_end);
+            for byte in &mut bytes[start..end] {
+                *byte = b' ';
+            }
+        }
+        line_start = line_end.saturating_add(1);
+    }
+}
+
+/// `interface I<in T, out U>` / `type T<in X>`: variance annotations are type
+/// system metadata, not declarations. Blank the modifiers inside a declaration's
+/// type-parameter list.
+fn blank_variance_annotations(bytes: &mut [u8]) {
+    let mut index = 0;
+    while index < bytes.len() {
+        let keyword = [
+            b"interface".as_slice(),
+            b"type".as_slice(),
+            b"class".as_slice(),
+        ]
+        .into_iter()
+        .find(|keyword| {
+            bytes[index..].starts_with(keyword)
+                && (index == 0 || !is_ident_byte(bytes[index - 1]))
+                && bytes
+                    .get(index + keyword.len())
+                    .map(|&byte| !is_ident_byte(byte))
+                    .unwrap_or(true)
+        });
+        let Some(keyword) = keyword else {
+            index += 1;
+            continue;
+        };
+        let mut cursor = index + keyword.len();
+        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
+            cursor += 1;
+        }
+        while cursor < bytes.len() && is_ident_byte(bytes[cursor]) {
+            cursor += 1;
+        }
+        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b'\t') {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b'<' {
+            index += 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut close = cursor;
+        while close < bytes.len() {
+            match bytes[close] {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                b'\n' if depth == 0 => break,
+                _ => {}
+            }
+            close += 1;
+        }
+        if depth == 0 && close < bytes.len() && bytes[close] == b'>' {
+            blank_in_out(bytes, cursor + 1, close);
+            index = close + 1;
+        } else {
+            index += 1;
+        }
+    }
+}
+
+fn blank_in_out(bytes: &mut [u8], start: usize, end: usize) {
+    let mut cursor = start;
+    while cursor < end {
+        if !is_ident_byte(bytes[cursor]) {
+            cursor += 1;
+            continue;
+        }
+        let word_start = cursor;
+        while cursor < end && is_ident_byte(bytes[cursor]) {
+            cursor += 1;
+        }
+        let boundary_ok = (word_start == start || !is_ident_byte(bytes[word_start - 1]))
+            && (cursor == end || !is_ident_byte(bytes[cursor]));
+        let variance = &bytes[word_start..cursor] == b"in" || &bytes[word_start..cursor] == b"out";
+        if boundary_ok && variance {
+            for byte in &mut bytes[word_start..cursor] {
+                *byte = b' ';
+            }
+        }
+    }
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+}

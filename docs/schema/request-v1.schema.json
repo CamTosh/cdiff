@@ -167,7 +167,7 @@
         "include_generated": {
           "type": "boolean",
           "default": false,
-          "description": "Include generated/vendor files. Off by default."
+          "description": "Analyze generated files (lockfiles, build output) instead of skipping and reporting them in coverage. Off by default."
         },
         "include": {
           "type": "array",
@@ -197,14 +197,32 @@
           "default": false,
           "description": "Only include changes to public symbols."
         },
+        "kinds": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "Only include these symbol kinds (function, method, class, interface, type_alias, struct, enum, const, var, module, field, macro). Empty means all."
+        },
+        "exclude_kinds": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "Drop these symbol kinds after matching."
+        },
+        "group_by": {
+          "enum": ["file", "role", "kind"],
+          "default": "file",
+          "description": "Primary grouping for digest aggregates."
+        },
         "detail": {
           "enum": [
             "manifest",
             "summary",
+            "digest",
             "full"
           ],
           "default": "full",
-          "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."
+          "description": "manifest is cheap and parse-free; summary omits snippets and impact sites; digest returns whole-set aggregates with no change rows."
         },
         "snippets": {
           "type": "boolean",
@@ -230,7 +248,7 @@
             "indexed",
             "repo"
           ],
-          "default": "repo",
+          "default": "indexed",
           "description": "Where reference checks look. indexed classifies code vs comment/string references over the whole tree."
         },
         "impact_sites": {

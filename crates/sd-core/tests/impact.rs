@@ -60,6 +60,17 @@ fn hit(file: &str, line: u32, text: &str) -> ReferenceHit {
     }
 }
 
+fn qualified_change(kind: ChangeType, name: &str, qualified: &str) -> Change {
+    let mut change = change(kind, name, None);
+    for location in [change.old.as_mut(), change.new.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        location.qualified_name = qualified.to_string();
+    }
+    change
+}
+
 #[test]
 fn rename_reports_stale_references_and_excludes_the_declaration() {
     let mut changes = vec![change(ChangeType::Rename, "getUser", Some("fetchUser"))];
@@ -112,6 +123,73 @@ fn signature_change_lists_call_sites_not_the_declaration() {
     assert_eq!(impact.references, 1);
     assert_eq!(impact.sites[0].file, "src/app.ts");
     assert!(impact.note.as_deref().unwrap().contains("argument"));
+}
+
+#[test]
+fn member_impact_ignores_bare_same_named_locals_in_other_files() {
+    let mut changes = vec![qualified_change(
+        ChangeType::Remove,
+        "cookie",
+        "Store.cookie",
+    )];
+    let hits = vec![
+        hit("src/other.ts", 3, "const cookie = parse();"),
+        hit("src/other.ts", 4, "return cookie;"),
+        hit("src/other.ts", 10, "this.cookie = 1;"),
+        hit("src/other.ts", 11, "store.cookie = 2;"),
+        hit("src/other.ts", 12, "Store.cookie;"),
+        hit("src/api.ts", 2, "cookie = 1;"),
+    ];
+    attach_impact(&mut changes, &hits, "repo:worktree", 10, false, None);
+    let impact = changes[0].impact.as_ref().unwrap();
+    assert_eq!(
+        impact.references, 4,
+        "bare locals in other files must not count: {:?}",
+        impact.sites
+    );
+    assert!(
+        impact
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("only qualified or member-access"),
+        "{:?}",
+        impact.note
+    );
+}
+
+#[test]
+fn top_level_impact_still_counts_bare_references() {
+    let mut changes = vec![change(ChangeType::Remove, "fetchUser", None)];
+    let hits = vec![
+        hit("src/other.ts", 3, "fetchUser(id);"),
+        hit("src/other.ts", 4, "const x = cookie;"),
+    ];
+    attach_impact(&mut changes, &hits, "repo:worktree", 10, false, None);
+    let impact = changes[0].impact.as_ref().unwrap();
+    assert_eq!(impact.references, 1, "{:?}", impact.sites);
+    assert!(
+        !impact.note.as_deref().unwrap().contains("member"),
+        "{:?}",
+        impact.note
+    );
+}
+
+#[test]
+fn member_call_sites_use_member_access_only() {
+    let mut change = qualified_change(ChangeType::Modify, "save", "File.save");
+    change
+        .attributes
+        .insert("aspects".to_string(), serde_json::json!(["signature"]));
+    let mut changes = vec![change];
+    let hits = vec![
+        hit("src/other.ts", 3, "const save = 1;"),
+        hit("src/other.ts", 4, "file.save(data);"),
+        hit("src/other.ts", 5, "this.save(data);"),
+    ];
+    attach_impact(&mut changes, &hits, "repo:worktree", 10, false, None);
+    let impact = changes[0].impact.as_ref().unwrap();
+    assert_eq!(impact.references, 2, "{:?}", impact.sites);
 }
 
 #[test]

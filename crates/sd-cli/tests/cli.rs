@@ -173,3 +173,224 @@ fn refs_subcommand_reports_pre_edit_sites() {
         .iter()
         .any(|site| { site["file"] == "src/app.ts" && site["kind"] == "code" }));
 }
+
+fn parsed(output: &Output) -> serde_json::Value {
+    assert!(
+        output.status.success(),
+        "cdiff failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("valid JSON")
+}
+
+#[test]
+fn digest_kind_generated_and_manifest_coverage_are_honest() {
+    let Some(repo) = setup() else {
+        return;
+    };
+    let repo_arg = repo.path.display().to_string();
+    write(
+        &repo.path.join("src/model.ts"),
+        "export interface Config {\n  a: string;\n  b: string;\n  c: string;\n}\nexport function run() {\n  return 1;\n}\nexport function stop() {\n  return 2;\n}\n",
+    );
+    write(
+        &repo.path.join("package-lock.json"),
+        "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"a\": \"1.0.0\"\n  }\n}\n",
+    );
+    git(&repo.path, &["add", "-A"]);
+    git(&repo.path, &["commit", "-qm", "feature"]);
+    write(
+        &repo.path.join("src/model.ts"),
+        "export interface Config {\n  a: string;\n  b: number;\n  c: string;\n  d: boolean;\n}\nexport function run() {\n  return 3;\n}\nexport function stop() {\n  return 2;\n}\n",
+    );
+    write(
+        &repo.path.join("package-lock.json"),
+        "{\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"a\": \"1.0.1\"\n  }\n}\n",
+    );
+    git(&repo.path, &["add", "-A"]);
+    git(&repo.path, &["commit", "-qm", "change"]);
+
+    let digest = parsed(&cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--detail",
+        "digest",
+        "--impact",
+        "off",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(digest["detail"], "digest");
+    assert_eq!(digest["changes"].as_array().unwrap().len(), 0);
+    assert!(digest.get("pagination").is_none());
+    let aggregates = &digest["aggregates"];
+    assert!(aggregates["changes"].as_u64().unwrap() >= 3);
+    assert_eq!(aggregates["files"], 1, "lockfile is generated and skipped");
+    let kinds: Vec<&str> = aggregates["by_kind"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"field"), "{kinds:?}");
+    assert!(kinds.contains(&"function"), "{kinds:?}");
+    assert_eq!(digest["coverage"]["generated_files"], 1);
+    assert!(digest["coverage"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["reason"] == "generated"));
+
+    let by_role = parsed(&cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--detail",
+        "digest",
+        "--impact",
+        "off",
+        "--group-by",
+        "role",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(by_role["aggregates"]["group_by"], "role");
+    assert!(by_role["aggregates"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|group| group["key"] == "source"));
+
+    let no_fields = parsed(&cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--detail",
+        "digest",
+        "--impact",
+        "off",
+        "--exclude-kind",
+        "field",
+        "--format",
+        "json",
+    ]));
+    assert!(
+        no_fields["aggregates"]["changes"].as_u64().unwrap()
+            < aggregates["changes"].as_u64().unwrap()
+    );
+
+    let manifest = parsed(&cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--stat",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(manifest["coverage"]["files_skipped"], 0);
+    assert_eq!(manifest["coverage"]["manifest_only_files"], 2);
+    assert_eq!(manifest["coverage"]["skipped"].as_array().unwrap().len(), 0);
+    assert_eq!(manifest["stats"]["files_skipped"], 0);
+
+    let with_generated = parsed(&cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--include-generated",
+        "--impact",
+        "off",
+        "--format",
+        "json",
+    ]));
+    assert!(with_generated["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|change| change["role"] == "generated"));
+
+    // A generated file is deliberate, not an unparsed source file.
+    let unparsed_ok = cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--impact",
+        "off",
+        "--fail-on",
+        "unparsed",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        unparsed_ok.status.success(),
+        "generated skip is not unparsed"
+    );
+
+    write(&repo.path.join("notes.txt"), "unsupported\n");
+    let unparsed = cdiff(&[
+        "--repo",
+        &repo_arg,
+        "--impact",
+        "off",
+        "--fail-on",
+        "unparsed",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(unparsed.status.code(), Some(1));
+}
+
+#[test]
+fn fail_on_stale_refs_gates_on_unupdated_references() {
+    let Some(repo) = setup() else {
+        return;
+    };
+    let repo_arg = repo.path.display().to_string();
+    write(
+        &repo.path.join("src/api.ts"),
+        "export function getUser(id: string) {\n  return id;\n}\n",
+    );
+    git(&repo.path, &["add", "-A"]);
+    git(&repo.path, &["commit", "-qm", "rename"]);
+    let stale = cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--impact",
+        "indexed",
+        "--fail-on",
+        "stale-refs",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(stale.status.code(), Some(1), "app.ts still calls fetchUser");
+
+    write(
+        &repo.path.join("src/app.ts"),
+        "import { getUser } from \"./api\";\nexport const user = getUser(\"1\");\n",
+    );
+    let clean = cdiff(&[
+        "--repo",
+        &repo_arg,
+        "--impact",
+        "indexed",
+        "--fail-on",
+        "stale-refs",
+        "--format",
+        "json",
+    ]);
+    assert!(clean.status.success(), "no stale references remain");
+
+    let no_impact = cdiff(&[
+        "--repo",
+        &repo_arg,
+        "HEAD~1..HEAD",
+        "--impact",
+        "off",
+        "--fail-on",
+        "stale-refs",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(no_impact.status.code(), Some(2));
+}

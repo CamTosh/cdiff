@@ -123,7 +123,11 @@ fn tools() -> Vec<Value> {
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
-                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "kind": {"type": "array", "items": {"type": "string"}, "description": "Only these symbol kinds (function, method, class, interface, type, struct, enum, const, var, module, field, macro)."},
+                    "exclude_kind": {"type": "array", "items": {"type": "string"}, "description": "Drop these symbol kinds."},
+                    "include_generated": {"type": "boolean", "default": false, "description": "Analyze generated files (lockfiles, build output) instead of skipping and reporting them."},
+                    "group_by": {"type": "string", "enum": ["file", "role", "kind"], "default": "file", "description": "Primary grouping for digest aggregates."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "digest", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites; digest returns whole-set aggregates with no change rows."},
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
@@ -148,7 +152,11 @@ fn tools() -> Vec<Value> {
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
-                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "kind": {"type": "array", "items": {"type": "string"}, "description": "Only these symbol kinds (function, method, class, interface, type, struct, enum, const, var, module, field, macro)."},
+                    "exclude_kind": {"type": "array", "items": {"type": "string"}, "description": "Drop these symbol kinds."},
+                    "include_generated": {"type": "boolean", "default": false, "description": "Analyze generated files (lockfiles, build output) instead of skipping and reporting them."},
+                    "group_by": {"type": "string", "enum": ["file", "role", "kind"], "default": "file", "description": "Primary grouping for digest aggregates."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "digest", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites; digest returns whole-set aggregates with no change rows."},
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
@@ -204,7 +212,11 @@ fn tools() -> Vec<Value> {
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
-                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "kind": {"type": "array", "items": {"type": "string"}, "description": "Only these symbol kinds (function, method, class, interface, type, struct, enum, const, var, module, field, macro)."},
+                    "exclude_kind": {"type": "array", "items": {"type": "string"}, "description": "Drop these symbol kinds."},
+                    "include_generated": {"type": "boolean", "default": false, "description": "Analyze generated files (lockfiles, build output) instead of skipping and reporting them."},
+                    "group_by": {"type": "string", "enum": ["file", "role", "kind"], "default": "file", "description": "Primary grouping for digest aggregates."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "digest", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites; digest returns whole-set aggregates with no change rows."},
                     "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
                     "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
                     "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
@@ -333,15 +345,49 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
         .get("public_only")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
+    options.kinds = sd_core::model::parse_symbol_kinds(&string_array(arguments.get("kind")))
+        .map_err(|message| {
+            EngineError::invalid(
+                message,
+                "Use kind=[\"function\", \"const\"] and exclude_kind=[\"field\"].",
+            )
+        })?;
+    options.exclude_kinds = sd_core::model::parse_symbol_kinds(&string_array(
+        arguments.get("exclude_kind"),
+    ))
+    .map_err(|message| {
+        EngineError::invalid(
+            message,
+            "Use kind=[\"function\", \"const\"] and exclude_kind=[\"field\"].",
+        )
+    })?;
+    options.include_generated = arguments
+        .get("include_generated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if let Some(value) = arguments.get("group_by").and_then(|value| value.as_str()) {
+        options.group_by = match value {
+            "file" => sd_core::schema::GroupBy::File,
+            "role" => sd_core::schema::GroupBy::Role,
+            "kind" => sd_core::schema::GroupBy::Kind,
+            other => {
+                return Err(EngineError::invalid(
+                    format!("invalid group_by `{other}`"),
+                    "Use group_by=file, group_by=role or group_by=kind.",
+                ))
+            }
+        };
+    }
     if let Some(value) = arguments.get("detail").and_then(|value| value.as_str()) {
         options.detail = match value {
             "manifest" => Detail::Manifest,
             "summary" => Detail::Summary,
+            "digest" => Detail::Digest,
             "full" => Detail::Full,
             other => {
                 return Err(EngineError::invalid(
                     format!("invalid detail `{other}`"),
-                    "Use detail=manifest, detail=summary or detail=full.",
+                    "Use detail=manifest, detail=summary, detail=digest or detail=full.",
                 ))
             }
         };
