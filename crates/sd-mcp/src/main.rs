@@ -121,7 +121,8 @@ fn tools() -> Vec<Value> {
                     "paths": {"type": "array", "items": {"type": "string"}, "description": "Optional path filters."},
                     "staged": {"type": "boolean", "default": false},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
-                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1}
+                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
                 }
             }
         }),
@@ -137,7 +138,8 @@ fn tools() -> Vec<Value> {
                     "merge_base": {"type": "boolean", "default": false},
                     "paths": {"type": "array", "items": {"type": "string"}},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
-                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1}
+                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
                 },
                 "required": ["from", "to"]
             }
@@ -153,7 +155,8 @@ fn tools() -> Vec<Value> {
                     "new": {"type": "string"},
                     "path": {"type": "string", "description": "Virtual file path used in locations."},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
-                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1}
+                    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
                 },
                 "required": ["language", "old", "new"]
             }
@@ -224,6 +227,10 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
     {
         options.min_confidence = value.clamp(0.0, 1.0);
     }
+    options.public_only = arguments
+        .get("public_only")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
     let repo = arguments
         .get("repo")
         .and_then(|value| value.as_str())

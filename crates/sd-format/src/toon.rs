@@ -10,6 +10,9 @@ struct ToonReport<'a> {
     v: &'a str,
     lang: &'a str,
     summary: String,
+    risk: &'a str,
+    risk_reasons: Vec<&'a str>,
+    counts: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     commit: Option<String>,
     files: Vec<FileRow<'a>>,
@@ -242,6 +245,17 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             plural(response.stats.files_changed, "file", "files"),
             response.stats.lines_changed,
             response.stats.latency_ms
+        ),
+        risk: response.risk.level.as_str(),
+        risk_reasons: response.risk.reasons.iter().map(String::as_str).collect(),
+        counts: format!(
+            "add={} remove={} rename={} moved={} modify={} breaking={}",
+            response.counts.add,
+            response.counts.remove,
+            response.counts.rename,
+            response.counts.moved,
+            response.counts.modify,
+            response.counts.breaking
         ),
         commit,
         files,

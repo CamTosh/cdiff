@@ -55,22 +55,31 @@ cargo build --release --workspace
 
 ## Languages
 
-| Language | Extensions | Extracted declarations |
-|---|---|---|
-| TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums |
-| Python | `.py` `.pyi` | functions, methods, classes |
-| Go | `.go` | functions, methods, structs, interfaces, types |
-| Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, impls |
-| PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums |
-| C | `.c` `.h` | functions, structs, unions, enums |
-| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases |
-| Zig | `.zig` | functions, methods, structs, enums, unions |
-| Java | `.java` | methods, constructors, classes, interfaces, enums, records |
-| C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates |
-| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases |
+| Language | Extensions | Extracted declarations | Adapter |
+|---|---|---|---|
+| TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums | dedicated |
+| Python | `.py` `.pyi` | functions, methods, classes | dedicated |
+| Go | `.go` | functions, methods, structs, interfaces, types | dedicated |
+| Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, impls | C-like |
+| PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums | C-like |
+| C | `.c` `.h` | functions, structs, unions, enums | C-like |
+| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases | C-like |
+| Zig | `.zig` | functions, methods, structs, enums, unions | C-like |
+| Java | `.java` | methods, constructors, classes, interfaces, enums, records | C-like |
+| C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates | C-like |
+| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases | C-like |
 
 The semantic matcher is shared across languages. A rename, move, add, remove or
 signature change has the same JSON shape everywhere.
+
+**Coverage is not equal maturity.** TypeScript, Python and Go have dedicated
+normalization; the other languages share a conservative C-like adapter. The
+JSON exposes confidence, evidence and risk so callers do not have to treat
+every match as equally trustworthy.
+
+`confidence` is a **heuristic match score**, not a calibrated probability. A
+`0.95` score means "strong structural evidence under the current rules", not
+"95% chance this is correct".
 
 ## Quick start
 
@@ -176,7 +185,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Correctness
 
-- 43 tests, including formatting-only no-op, cross-file moves, class/type
+- 48 tests, including formatting-only no-op, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
@@ -228,6 +237,31 @@ When the range contains exactly one commit, the response includes its full
 `commit` SHA string; TOON uses a short 12-character SHA. A multi-commit range or
 a worktree/index comparison has no single commit, so `commit` is omitted.
 
+## Risk and filtering
+
+Every JSON response includes:
+
+```json
+"counts": {"add": 0, "remove": 0, "rename": 1, "moved": 0, "modify": 2, "breaking": 1},
+"risk": {
+  "level": "high",
+  "reasons": ["breaking_public_change"]
+}
+```
+
+The risk level is evidence-based:
+
+- `high` — a breaking public change, or degraded parsing;
+- `medium` — ambiguous or low-confidence matches;
+- `low` — no high/medium evidence.
+
+`reasons` is deliberately a list of causes, not a probability. Ambiguous
+candidates are marked in `attributes.ambiguous` and lower the confidence.
+
+Use `--public-only` (HTTP `public_only=true`, MCP `public_only: true`) to keep
+only changes to public symbols. Path filtering is already available with
+`-- <path>` / repeated `path`.
+
 ## Agent integration
 
 ```bash
@@ -247,6 +281,9 @@ Example TOON output:
 v: "1.0"
 lang: typescript
 summary: "2 changes, 1 file, 6 lines, 4ms"
+risk: high
+risk_reasons[1]: breaking_public_change
+counts: add=0 remove=0 rename=1 moved=0 modify=1 breaking=2
 files[1]{id,path}:
   1,src/api.ts
 changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
@@ -291,6 +328,7 @@ curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
 | `--base` | `base` |
 | `--merge-base` | `merge_base=true` |
 | `--min-confidence` | `min_confidence` |
+| `--public-only` | `public_only=true` |
 | `-- <path>` | repeated `path` |
 | `--format` | `format` |
 | `--pretty` | `pretty=true` |

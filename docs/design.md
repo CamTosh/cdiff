@@ -88,6 +88,11 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 The boundaries are enforced by `scripts/check-boundaries.sh`. Frontends must
 not parse source or run git; `sd-engine` must not know about clap, axum or MCP.
 
+TypeScript, Python and Go have dedicated adapters. Rust, PHP, C, C++, Zig, Java,
+C# and Swift share a conservative C-like adapter. Grammar coverage is not the
+same thing as equal language-specific semantic maturity; the former is broad,
+the latter is deliberately incremental.
+
 ## 5. Semantic model
 
 For each file, the parser extracts:
@@ -156,6 +161,11 @@ flattens the response into tabular arrays:
 - one row per change;
 - optional `renames` and `signatures` tables;
 - optional `commit` SHA for a single-commit range.
+
+The response also carries `counts` (add/remove/rename/moved/modify/breaking)
+and an evidence-based `risk` object. `confidence` is a heuristic match score,
+not a calibrated probability; ambiguous candidates are explicitly marked and
+capped below the high-confidence bucket. `public_only` filters to public symbols.
 
 The HTTP API negotiates `application/json`, `text/toon` or `text/plain` and
 supports gzip.

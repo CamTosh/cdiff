@@ -15,7 +15,9 @@
     "dependency_changes",
     "summary",
     "stats",
-    "warnings"
+    "warnings",
+    "counts",
+    "risk"
   ],
   "properties": {
     "schema_version": {
@@ -89,6 +91,12 @@
       "items": {
         "$ref": "#/$defs/warning"
       }
+    },
+    "counts": {
+      "$ref": "#/$defs/counts"
+    },
+    "risk": {
+      "$ref": "#/$defs/risk"
     }
   },
   "$defs": {
@@ -429,6 +437,70 @@
           "type": "string"
         }
       }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "add",
+        "remove",
+        "rename",
+        "moved",
+        "modify",
+        "breaking"
+      ],
+      "properties": {
+        "add": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "remove": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rename": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "moved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modify": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breaking": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Counts derived from `changes`."
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "reasons"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Evidence-based reasons, not a probability."
+        }
+      },
+      "description": "Conservative risk assessment derived from breaking changes, parse quality and ambiguous/low-confidence matches."
     }
   }
 }

@@ -395,3 +395,61 @@ fn parameter_rename_is_noise_for_contract_free_languages() {
         );
     }
 }
+
+#[test]
+fn ambiguous_exact_body_matches_are_flagged() {
+    let old_source = "export function fetchUser(id: string) { return db.users.find(id); }\n\
+         export function fetchAccount(id: string) { return db.users.find(id); }";
+    let new_source = "export function getUser(id: string) { return db.users.find(id); }\n\
+         export function getAccount(id: string) { return db.users.find(id); }";
+    let old = sd_lang::parse(Language::TypeScript, "api.ts", old_source);
+    let new = sd_lang::parse(Language::TypeScript, "api.ts", new_source);
+    let response = sd_core::pipeline::build_response(
+        &old,
+        &new,
+        old_source,
+        new_source,
+        &Options::default(),
+        Default::default(),
+    );
+    assert!(
+        response.changes.iter().any(|change| {
+            change
+                .attributes
+                .get("ambiguous")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        }),
+        "{:?}",
+        response.changes
+    );
+    assert!(response
+        .risk
+        .reasons
+        .iter()
+        .any(|reason| reason == "ambiguous_candidates"));
+}
+
+#[test]
+fn public_only_filters_private_changes() {
+    let old_source = "export function fetch() { return 1; }\nfunction internal() { return 2; }";
+    let new_source = "export function get() { return 1; }\nfunction secret() { return 2; }";
+    let old = sd_lang::parse(Language::TypeScript, "api.ts", old_source);
+    let new = sd_lang::parse(Language::TypeScript, "api.ts", new_source);
+    let response = sd_core::pipeline::build_response(
+        &old,
+        &new,
+        old_source,
+        new_source,
+        &Options {
+            public_only: true,
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    assert_eq!(response.changes.len(), 1, "{:?}", response.changes);
+    assert_eq!(response.changes[0].name, "get");
+    assert_eq!(response.counts.rename, 1);
+    assert_eq!(response.counts.breaking, 1);
+    assert_eq!(response.risk.level, sd_core::schema::RiskLevel::High);
+}

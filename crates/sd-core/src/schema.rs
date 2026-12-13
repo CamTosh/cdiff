@@ -75,6 +75,7 @@ pub struct Options {
     pub include_generated: bool,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    pub public_only: bool,
     pub max_file_bytes: usize,
 }
 
@@ -87,6 +88,7 @@ impl Default for Options {
             include_generated: false,
             include: Vec::new(),
             exclude: Vec::new(),
+            public_only: false,
             max_file_bytes: 2 * 1024 * 1024,
         }
     }
@@ -104,6 +106,8 @@ pub struct DiffResponse {
     pub summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    pub counts: ChangeCounts,
+    pub risk: Risk,
     pub stats: Stats,
     pub warnings: Vec<Warning>,
 }
@@ -122,6 +126,14 @@ impl EngineInfo {
         grammars.insert("tsx".to_string(), "0.23.2".to_string());
         grammars.insert("python".to_string(), "0.25.0".to_string());
         grammars.insert("go".to_string(), "0.25.0".to_string());
+        grammars.insert("rust".to_string(), "0.24.2".to_string());
+        grammars.insert("php".to_string(), "0.25.2".to_string());
+        grammars.insert("c".to_string(), "0.24.2".to_string());
+        grammars.insert("cpp".to_string(), "0.23.4".to_string());
+        grammars.insert("zig".to_string(), "1.1.2".to_string());
+        grammars.insert("java".to_string(), "0.23.5".to_string());
+        grammars.insert("csharp".to_string(), "0.24.0".to_string());
+        grammars.insert("swift".to_string(), "0.7.4".to_string());
         Self {
             name: "cdiff".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -222,6 +234,116 @@ pub struct DependencyChange {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+pub struct ChangeCounts {
+    pub add: usize,
+    pub remove: usize,
+    pub rename: usize,
+    pub moved: usize,
+    pub modify: usize,
+    pub breaking: usize,
+}
+
+impl ChangeCounts {
+    pub fn from_changes(changes: &[Change]) -> Self {
+        let mut counts = Self::default();
+        for change in changes {
+            match change.kind {
+                ChangeType::Add => counts.add += 1,
+                ChangeType::Remove => counts.remove += 1,
+                ChangeType::Rename => counts.rename += 1,
+                ChangeType::Move => counts.moved += 1,
+                ChangeType::Modify => counts.modify += 1,
+            }
+            if change
+                .attributes
+                .get("breaking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                counts.breaking += 1;
+            }
+        }
+        counts
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RiskLevel {
+    Low,
+    Medium,
+    High,
+}
+
+impl RiskLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RiskLevel::Low => "low",
+            RiskLevel::Medium => "medium",
+            RiskLevel::High => "high",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Risk {
+    pub level: RiskLevel,
+    pub reasons: Vec<String>,
+}
+
+impl Risk {
+    pub fn assess(counts: &ChangeCounts, changes: &[Change], warnings: &[Warning]) -> Self {
+        let mut reasons = Vec::new();
+        let mut high = false;
+        let mut medium = false;
+
+        if counts.breaking > 0 {
+            high = true;
+            reasons.push("breaking_public_change".to_string());
+        }
+        if warnings
+            .iter()
+            .any(|warning| warning.code == "parse_degraded")
+        {
+            high = true;
+            reasons.push("parse_degraded".to_string());
+        }
+        if changes.iter().any(|change| {
+            change
+                .attributes
+                .get("ambiguous")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }) {
+            medium = true;
+            reasons.push("ambiguous_candidates".to_string());
+        }
+        if changes.iter().any(|change| change.confidence < 0.85) {
+            medium = true;
+            reasons.push("low_confidence_matches".to_string());
+        }
+
+        let level = if high {
+            RiskLevel::High
+        } else if medium {
+            RiskLevel::Medium
+        } else {
+            RiskLevel::Low
+        };
+        if reasons.is_empty() {
+            reasons.push(if changes.is_empty() {
+                "no_semantic_changes".to_string()
+            } else {
+                "no_high_risk_evidence".to_string()
+            });
+        }
+        reasons.sort();
+        reasons.dedup();
+        Self { level, reasons }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Stats {
     pub files_changed: usize,
     pub lines_changed: usize,
@@ -285,6 +407,8 @@ impl DiffResponse {
         warnings: Vec<Warning>,
     ) -> Self {
         let summary = build_summary(changes.len(), stats.files_changed, stats.lines_changed);
+        let counts = ChangeCounts::from_changes(&changes);
+        let risk = Risk::assess(&counts, &changes, &warnings);
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
             engine: EngineInfo::current(),
@@ -295,6 +419,8 @@ impl DiffResponse {
             dependency_changes,
             summary,
             commit: None,
+            counts,
+            risk,
             stats,
             warnings,
         }

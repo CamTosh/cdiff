@@ -106,6 +106,10 @@ struct DiffArgs {
     /// Minimum confidence for fuzzy matches.
     #[arg(long)]
     min_confidence: Option<f64>,
+
+    /// Only include changes to public symbols.
+    #[arg(long)]
+    public_only: bool,
 }
 
 #[derive(Args, Debug)]
@@ -276,6 +280,7 @@ fn build_options(args: &DiffArgs) -> Options {
     if let Some(min_confidence) = args.min_confidence {
         options.min_confidence = min_confidence.clamp(0.0, 1.0);
     }
+    options.public_only = args.public_only;
     options
 }
 

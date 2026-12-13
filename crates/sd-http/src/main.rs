@@ -71,13 +71,14 @@ struct DiffQuery {
     format: Option<String>,
     pretty: Option<bool>,
     min_confidence: Option<f64>,
+    public_only: Option<bool>,
 }
 
 async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Response, ApiError> {
     let Query(query) = query.map_err(|error| {
         ApiError(EngineError::invalid(
             error.body_text(),
-            "Use query parameters such as repo, revspec, from, to, staged, base, path, format and min_confidence.",
+            "Use query parameters such as repo, revspec, from, to, staged, base, path, format, min_confidence and public_only.",
         ))
     })?;
     let format = parse_format(query.format.as_deref())?;
@@ -92,7 +93,7 @@ async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Res
             merge_base: query.merge_base.unwrap_or(false),
             paths: query.paths,
         },
-        options: options(query.min_confidence),
+        options: options(query.min_confidence, query.public_only),
     };
     execute(request, format, query.pretty.unwrap_or(false)).await
 }
@@ -104,7 +105,7 @@ async fn post_diff(
     let Query(query) = query.map_err(|error| {
         ApiError(EngineError::invalid(
             error.body_text(),
-            "Use query parameters such as format, pretty and min_confidence.",
+            "Use query parameters such as format, pretty, min_confidence and public_only.",
         ))
     })?;
     let format = parse_format(query.format.as_deref())?;
@@ -116,6 +117,9 @@ async fn post_diff(
     })?;
     if let Some(min_confidence) = query.min_confidence {
         request.options.min_confidence = min_confidence.clamp(0.0, 1.0);
+    }
+    if let Some(public_only) = query.public_only {
+        request.options.public_only = public_only;
     }
     execute(request, format, query.pretty.unwrap_or(false)).await
 }
@@ -151,10 +155,13 @@ fn parse_format(value: Option<&str>) -> Result<Format, ApiError> {
     })
 }
 
-fn options(min_confidence: Option<f64>) -> Options {
+fn options(min_confidence: Option<f64>, public_only: Option<bool>) -> Options {
     let mut options = Options::default();
     if let Some(value) = min_confidence {
         options.min_confidence = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = public_only {
+        options.public_only = value;
     }
     options
 }

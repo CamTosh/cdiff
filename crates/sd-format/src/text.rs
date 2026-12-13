@@ -9,6 +9,22 @@ pub fn render(response: &DiffResponse) -> String {
         "{} · {:.1} ms engine",
         response.summary, response.stats.latency_ms
     );
+    let _ = writeln!(
+        out,
+        "risk {}: {}",
+        response.risk.level.as_str(),
+        response.risk.reasons.join(", ")
+    );
+    let _ = writeln!(
+        out,
+        "counts add={} remove={} rename={} moved={} modify={} breaking={}",
+        response.counts.add,
+        response.counts.remove,
+        response.counts.rename,
+        response.counts.moved,
+        response.counts.modify,
+        response.counts.breaking
+    );
     if let Some(commit) = &response.commit {
         let short = commit.chars().take(12).collect::<String>();
         let _ = writeln!(out, "commit {short}");

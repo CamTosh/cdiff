@@ -12,4 +12,6 @@ Initial public release.
 - thin HTTP API with gzip;
 - MCP stdio server;
 - parallel parsing with rayon;
-- single-commit SHA metadata.
+- single-commit SHA metadata;
+- evidence-based risk and change counts;
+- ambiguous-match flagging and `--public-only` filtering.

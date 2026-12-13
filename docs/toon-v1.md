@@ -13,6 +13,9 @@ appear once in `files`; change rows refer to numeric file IDs.
 v: "1.0"
 lang: typescript
 summary: "2 changes, 1 file, 6 lines, 4ms"
+risk: high
+risk_reasons[1]: breaking_public_change
+counts: add=0 remove=0 rename=1 moved=0 modify=1 breaking=2
 files[1]{id,path}:
   1,src/api.ts
 changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
@@ -29,8 +32,11 @@ signatures[1]{n,before,after}:
 | Field | Meaning |
 |---|---|
 | `v` | TOON view version (`1.0`) |
-| `lang` | `typescript`, `tsx`, `python`, `go` or `mixed` |
+| `lang` | language name (`typescript`, `python`, `rust`, `cpp`, `csharp`, …) or `mixed` |
 | `summary` | semantic changes, files, changed lines, engine ms |
+| `risk` | `low`, `medium` or `high` |
+| `risk_reasons` | evidence strings behind the risk level |
+| `counts` | add/remove/rename/moved/modify/breaking counts |
 | `commit` | short SHA when the range contains exactly one commit |
 | `files` | `id,path`; IDs are local to this response |
 | `changes` | one row per semantic change |

@@ -26,7 +26,17 @@ pub fn build_response(
 
     let (lines_changed, diff_hunks) = line_stats(old_source, new_source);
     let files_changed = usize::from(old.source_hash != new.source_hash);
-    let semantic_changes = result.changes.len();
+    let mut changes = result.changes;
+    if options.public_only {
+        changes.retain(|change| {
+            change
+                .attributes
+                .get("public")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        });
+    }
+    let semantic_changes = changes.len();
     let latency_ms = input.load_ms + input.parse_ms + match_ms;
 
     let mut warnings = Vec::new();
@@ -58,7 +68,7 @@ pub fn build_response(
         options
             .mode
             .effective(usize::from(old.source_hash != new.source_hash)),
-        result.changes,
+        changes,
         result.file_changes,
         Vec::new(),
         stats,

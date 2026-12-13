@@ -24,6 +24,7 @@ struct Pair {
     new_idx: usize,
     stage: MatchStage,
     score: f64,
+    ambiguous: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -190,6 +191,7 @@ pub fn diff_symbols(
                 name_changed,
                 evidence,
                 confidence_for(pair, old_sym, new_sym),
+                pair.ambiguous,
                 attributes,
             ));
             continue;
@@ -226,6 +228,7 @@ pub fn diff_symbols(
             name_changed,
             evidence,
             confidence_for(pair, old_sym, new_sym),
+            pair.ambiguous,
             attributes,
         ));
     }
@@ -295,6 +298,7 @@ fn match_identity(
                 new_idx,
                 stage: MatchStage::Identity,
                 score: 1.0,
+                ambiguous: false,
             });
             old_used[old_idx] = true;
             new_used[new_idx] = true;
@@ -329,6 +333,7 @@ fn match_same_qualified_name(
                 new_idx,
                 stage: MatchStage::SameQualifiedName,
                 score: 0.95,
+                ambiguous: false,
             });
             old_used[old_idx] = true;
             new_used[new_idx] = true;
@@ -369,18 +374,20 @@ fn match_exact_body(
         let Some(candidates) = by_body.get(&old_sym.body_hash) else {
             continue;
         };
-        let candidate = candidates
+        let viable: Vec<usize> = candidates
             .iter()
             .copied()
             .filter(|idx| !new_used[*idx])
             .filter(|idx| new[*idx].kind == old_sym.kind)
-            .max_by_key(|idx| {
-                let sym = &new[*idx];
-                let same_name = sym.name == old_sym.name;
-                let same_scope = sym.parent == old_sym.parent;
-                let same_file = sym.file == old_sym.file;
-                (same_name, same_scope, same_file)
-            });
+            .collect();
+        let ambiguous = viable.len() > 1;
+        let candidate = viable.iter().copied().max_by_key(|idx| {
+            let sym = &new[*idx];
+            let same_name = sym.name == old_sym.name;
+            let same_scope = sym.parent == old_sym.parent;
+            let same_file = sym.file == old_sym.file;
+            (same_name, same_scope, same_file)
+        });
         if let Some(new_idx) = candidate {
             let sym = &new[new_idx];
             let score = if sym.name == old_sym.name && sym.signature_hash == old_sym.signature_hash
@@ -394,6 +401,7 @@ fn match_exact_body(
                 new_idx,
                 stage: MatchStage::ExactBody,
                 score,
+                ambiguous,
             });
             old_used[old_idx] = true;
             new_used[new_idx] = true;
@@ -474,6 +482,25 @@ fn match_fuzzy(
         }
     }
 
+    let mut per_old: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+    let mut per_new: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+    for &(score, old_idx, new_idx) in &edges {
+        per_old.entry(old_idx).or_default().push((score, new_idx));
+        per_new.entry(new_idx).or_default().push((score, old_idx));
+    }
+    let mut edges: Vec<(f64, usize, usize, bool)> = edges
+        .into_iter()
+        .map(|(score, old_idx, new_idx)| {
+            let ambiguous_old = per_old[&old_idx].iter().any(|(other_score, other_new)| {
+                *other_new != new_idx && *other_score >= score - 0.03
+            });
+            let ambiguous_new = per_new[&new_idx].iter().any(|(other_score, other_old)| {
+                *other_old != old_idx && *other_score >= score - 0.03
+            });
+            (score, old_idx, new_idx, ambiguous_old || ambiguous_new)
+        })
+        .collect();
+
     edges.sort_by(|a, b| {
         b.0.partial_cmp(&a.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -481,7 +508,7 @@ fn match_fuzzy(
             .then_with(|| new[a.2].qualified_name.cmp(&new[b.2].qualified_name))
     });
 
-    for (score, old_idx, new_idx) in edges {
+    for (score, old_idx, new_idx, ambiguous) in edges {
         if old_used[old_idx] || new_used[new_idx] {
             continue;
         }
@@ -490,6 +517,7 @@ fn match_fuzzy(
             new_idx,
             stage: MatchStage::Fuzzy,
             score,
+            ambiguous,
         });
         old_used[old_idx] = true;
         new_used[new_idx] = true;
@@ -508,6 +536,7 @@ fn match_same_file_signature(
             continue;
         }
         let mut best: Option<(usize, u32, f64)> = None;
+        let mut viable = 0usize;
         for (new_idx, new_sym) in new.iter().enumerate() {
             if new_used[new_idx]
                 || new_sym.kind != old_sym.kind
@@ -522,6 +551,7 @@ fn match_same_file_signature(
             if distance > 2 && name_sim < 0.3 {
                 continue;
             }
+            viable += 1;
             let replace = best
                 .map(|(_, best_distance, best_name)| {
                     distance < best_distance || (distance == best_distance && name_sim > best_name)
@@ -537,6 +567,7 @@ fn match_same_file_signature(
                 new_idx,
                 stage: MatchStage::SameFileSignature,
                 score: 0.78,
+                ambiguous: viable > 1,
             });
             old_used[old_idx] = true;
             new_used[new_idx] = true;
@@ -589,6 +620,7 @@ fn match_children_of_moved_parents(
                 new_idx,
                 stage: MatchStage::ParentMapped,
                 score: 0.92,
+                ambiguous: false,
             });
             old_used[old_idx] = true;
             new_used[new_idx] = true;
@@ -822,6 +854,7 @@ fn build_change(
     name_changed: bool,
     mut evidence: Vec<String>,
     confidence: f64,
+    ambiguous: bool,
     mut attributes: BTreeMap<String, Value>,
 ) -> Change {
     let mut aspects: Vec<&str> = Vec::new();
@@ -857,8 +890,17 @@ fn build_change(
 
     let breaking = is_breaking(kind, old, new, sig_changed);
     attributes.insert("breaking".to_string(), Value::Bool(breaking));
+    attributes.insert(
+        "public".to_string(),
+        Value::Bool(old.is_public || new.is_public),
+    );
 
     let mut confidence = confidence;
+    if ambiguous {
+        attributes.insert("ambiguous".to_string(), Value::Bool(true));
+        push_once(&mut evidence, "ambiguous_candidates");
+        confidence = confidence.min(0.84);
+    }
     if old.parse_quality == ParseQuality::Degraded {
         confidence = confidence.min(0.69);
         push_once(&mut evidence, "parse_degraded");
@@ -911,6 +953,7 @@ fn added_change(sym: &Symbol) -> Change {
     }
     let mut attributes = BTreeMap::new();
     attributes.insert("breaking".to_string(), Value::Bool(false));
+    attributes.insert("public".to_string(), Value::Bool(sym.is_public));
     Change {
         id: format!(
             "chg_{}",
@@ -940,6 +983,7 @@ fn removed_change(sym: &Symbol) -> Change {
     }
     let mut attributes = BTreeMap::new();
     attributes.insert("breaking".to_string(), Value::Bool(sym.is_public));
+    attributes.insert("public".to_string(), Value::Bool(sym.is_public));
     Change {
         id: format!(
             "chg_{}",

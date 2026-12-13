@@ -226,6 +226,20 @@
   ],
   "dependency_changes": [],
   "summary": "6 semantic changes across 4 files (412 lines changed)",
+  "counts": {
+    "add": 1,
+    "remove": 1,
+    "rename": 1,
+    "moved": 1,
+    "modify": 2,
+    "breaking": 3
+  },
+  "risk": {
+    "level": "high",
+    "reasons": [
+      "breaking_public_change"
+    ]
+  },
   "stats": {
     "files_changed": 4,
     "lines_changed": 412,
