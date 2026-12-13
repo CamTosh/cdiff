@@ -10,6 +10,9 @@ Each supported language has two old/new pairs:
 `manifest.json` is the source of truth. Every entry lists the language, case,
 paths and expected `(change type, name)` pairs.
 
+The end-to-end onboarding checklist is in
+[`docs/adding-a-language.md`](../../docs/adding-a-language.md).
+
 The corpus is consumed by:
 
 ```bash

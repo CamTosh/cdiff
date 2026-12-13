@@ -85,6 +85,8 @@ parser or a regex-based fallback.
 `0.95` score means "strong structural evidence under the current rules", not
 "95% chance this is correct".
 
+To add a new language, follow [docs/adding-a-language.md](docs/adding-a-language.md). It lists every code, schema, fixture, test, benchmark and documentation step.
+
 ## Quick start
 
 ```bash

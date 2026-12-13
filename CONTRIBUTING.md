@@ -16,6 +16,9 @@ The dependency boundaries are intentional. A frontend (`sd-cli`, `sd-http`,
 `sd-mcp`) must not parse code or run git directly; it should build a
 `DiffRequest` and call `sd-engine`. See [docs/architecture.md](docs/architecture.md).
 
+Adding a language has its own end-to-end checklist:
+[docs/adding-a-language.md](docs/adding-a-language.md).
+
 ## Pull requests
 
 - Keep commits focused.
