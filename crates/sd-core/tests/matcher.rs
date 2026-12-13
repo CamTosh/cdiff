@@ -6,10 +6,24 @@ use sd_core::hash::{hash_identity, hash_tokens, shingles};
 use sd_core::model::{
     FileUnit, Language, ParseQuality, SourceRange, Symbol, SymbolKind, SymbolMetadata, Token,
 };
-use sd_core::schema::{ChangeType, FileChangeType, Options};
+use sd_core::schema::{ChangeCounts, ChangeType, FileChangeType, Options};
+use sd_core::{diff_symbols, MatchContext};
 
 fn symbol(file: &str, name: &str, body: &[&str], line: u32) -> Symbol {
-    let signature_tokens = vec![Token::new("identifier", name, true)];
+    symbol_with_signature(file, name, body, line, &[name])
+}
+
+fn symbol_with_signature(
+    file: &str,
+    name: &str,
+    body: &[&str],
+    line: u32,
+    signature: &[&str],
+) -> Symbol {
+    let signature_tokens: Vec<Token> = signature
+        .iter()
+        .map(|token| Token::new("identifier", *token, true))
+        .collect();
     let body_tokens: Vec<Token> = body
         .iter()
         .map(|token| Token::new("identifier", *token, true))
@@ -31,7 +45,7 @@ fn symbol(file: &str, name: &str, body: &[&str], line: u32) -> Symbol {
             end_line: line,
             end_column: 2,
         },
-        signature_text: format!("function {name}()"),
+        signature_text: format!("function {}()", signature.join(" ")),
         signature_tokens,
         body_tokens: body_tokens.clone(),
         signature_hash,
@@ -245,4 +259,304 @@ fn rename_inside_a_moved_file_still_matches() {
         result.changes[0].new.as_ref().unwrap().qualified_name,
         "get"
     );
+}
+
+#[test]
+fn cross_file_move_is_one_row_with_both_locations() {
+    let moved = ["const", "value", "=", "load", "(", "id", ")", ";"];
+    let old = unit(
+        "src/a.ts",
+        vec![
+            symbol("src/a.ts", "moveMe", &moved, 5),
+            symbol("src/a.ts", "dropMe", &["return", "dropped", ";"], 10),
+        ],
+    );
+    let new = unit(
+        "src/b.ts",
+        vec![
+            symbol("src/b.ts", "moveMe", &moved, 1),
+            symbol("src/b.ts", "newFn", &["return", "created", ";"], 6),
+        ],
+    );
+
+    let result = diff_symbols(
+        &old.symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 3, "{:?}", result.changes);
+    let moved_change = result
+        .changes
+        .iter()
+        .find(|change| change.name == "moveMe")
+        .expect("moveMe change");
+    assert_eq!(moved_change.kind, ChangeType::Move);
+    assert_eq!(moved_change.old.as_ref().unwrap().file, "src/a.ts");
+    assert_eq!(moved_change.new.as_ref().unwrap().file, "src/b.ts");
+    assert!(!result.changes.iter().any(|change| {
+        change.name == "moveMe" && matches!(change.kind, ChangeType::Remove | ChangeType::Add)
+    }));
+    let counts = ChangeCounts::from_changes(&result.changes);
+    assert_eq!(
+        counts.add + counts.remove + counts.rename + counts.moved + counts.modify,
+        result.changes.len()
+    );
+}
+
+#[test]
+fn move_with_body_change_is_one_move_with_aspects() {
+    let old = unit(
+        "src/a.ts",
+        vec![symbol(
+            "src/a.ts",
+            "load",
+            &[
+                "const", "value", "=", "load", "(", "id", ")", ";", "return", "value", ";",
+            ],
+            2,
+        )],
+    );
+    let new = unit(
+        "src/b.ts",
+        vec![symbol(
+            "src/b.ts",
+            "load",
+            &[
+                "const", "value", "=", "reload", "(", "id", ")", ";", "return", "value", ";",
+            ],
+            2,
+        )],
+    );
+
+    let result = diff_symbols(
+        &old.symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    let change = &result.changes[0];
+    assert_eq!(change.kind, ChangeType::Move);
+    assert!(aspects(change).contains(&"body"));
+}
+
+#[test]
+fn move_with_signature_change_is_one_move_with_signature_detail() {
+    let body = ["a", "+", "b", "*", "2", ";"];
+    let old = unit(
+        "src/a.ts",
+        vec![symbol_with_signature(
+            "src/a.ts",
+            "load",
+            &body,
+            2,
+            &["load"],
+        )],
+    );
+    let new = unit(
+        "src/b.ts",
+        vec![symbol_with_signature(
+            "src/b.ts",
+            "load",
+            &body,
+            2,
+            &["load", "promise"],
+        )],
+    );
+
+    let result = diff_symbols(
+        &old.symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    let change = &result.changes[0];
+    assert_eq!(change.kind, ChangeType::Move);
+    assert!(aspects(change).contains(&"signature"));
+    let signature = change
+        .attributes
+        .get("signature")
+        .expect("signature detail on move");
+    assert!(signature.get("before").is_some());
+    assert!(signature.get("after").is_some());
+}
+
+#[test]
+fn copy_is_an_add_not_a_move() {
+    let body = ["a", "+", "b", "*", "2", ";"];
+    let old = unit("src/a.ts", vec![symbol("src/a.ts", "alpha", &body, 1)]);
+    let new = unit("src/a.ts", vec![symbol("src/a.ts", "alpha", &body, 1)]);
+    let copied = vec![
+        new.symbols[0].clone(),
+        symbol("src/copy.ts", "alpha", &body, 1),
+    ];
+
+    let result = diff_symbols(
+        &old.symbols,
+        &copied,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    let change = &result.changes[0];
+    assert_eq!(change.kind, ChangeType::Add);
+    assert_eq!(change.new.as_ref().unwrap().file, "src/copy.ts");
+}
+
+#[test]
+fn same_name_in_unrelated_files_is_remove_plus_add() {
+    let old = unit(
+        "src/a.ts",
+        vec![symbol(
+            "src/a.ts",
+            "init",
+            &["connect", "database", "pool", "start", ";"],
+            1,
+        )],
+    );
+    let new = unit(
+        "src/b.ts",
+        vec![symbol(
+            "src/b.ts",
+            "init",
+            &["render", "template", "cache", "flush", ";"],
+            9,
+        )],
+    );
+
+    let result = diff_symbols(
+        &old.symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 2, "{:?}", result.changes);
+    let mut kinds: Vec<_> = result.changes.iter().map(|change| change.kind).collect();
+    kinds.sort_by_key(|kind| kind.as_str());
+    assert_eq!(kinds, vec![ChangeType::Add, ChangeType::Remove]);
+    assert!(!result
+        .changes
+        .iter()
+        .any(|change| change.kind == ChangeType::Move));
+}
+
+#[test]
+fn duplicate_copies_of_a_moved_symbol_do_not_add_removals() {
+    let moved_body = ["const", "env", "=", "read", "(", "path", ")", ";"];
+    let copy_body = [
+        "const", "env", "=", "read", "(", "path", ")", ";", "return", "env",
+    ];
+    // The duplicate-only file is visited first, as in the real consolidation.
+    let old = unit(
+        "scripts/old-copy.ts",
+        vec![symbol("scripts/old-copy.ts", "loadEnv", &moved_body, 10)],
+    );
+    let primary_old = [
+        symbol("scripts/primary.ts", "loadEnv", &copy_body, 7),
+        symbol(
+            "scripts/primary.ts",
+            "chunkByCell",
+            &["chunk", "items", "by", "cell", ";"],
+            24,
+        ),
+    ];
+    let mut old_symbols = old.symbols.clone();
+    old_symbols.extend(primary_old);
+
+    let new = unit(
+        "scripts/new.ts",
+        vec![symbol("scripts/new.ts", "loadEnv", &moved_body, 31)],
+    );
+
+    let result = diff_symbols(
+        &old_symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 2, "{:?}", result.changes);
+    let moved = result
+        .changes
+        .iter()
+        .find(|change| change.name == "loadEnv")
+        .expect("loadEnv move");
+    assert_eq!(moved.kind, ChangeType::Move);
+    assert_eq!(
+        moved.old.as_ref().unwrap().file,
+        "scripts/primary.ts",
+        "the move should originate from the file with unique content"
+    );
+    let removed: Vec<_> = result
+        .changes
+        .iter()
+        .filter(|change| change.kind == ChangeType::Remove)
+        .map(|change| change.name.as_str())
+        .collect();
+    assert_eq!(removed, vec!["chunkByCell"]);
+    let counts = ChangeCounts::from_changes(&result.changes);
+    assert_eq!(counts.moved, 1);
+    assert_eq!(counts.remove, 1);
+    assert_eq!(
+        counts.add + counts.remove + counts.rename + counts.moved + counts.modify,
+        result.changes.len()
+    );
+}
+
+fn aspects(change: &sd_core::schema::Change) -> Vec<&str> {
+    change
+        .attributes
+        .get("aspects")
+        .and_then(|value| value.as_array())
+        .map(|values| values.iter().filter_map(|value| value.as_str()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn copy_does_not_consume_a_renamed_survivor() {
+    let body = ["const", "value", "=", "load", "(", "id", ")", ";"];
+    let other = ["return", "cached", "value", ";"];
+    let old = unit(
+        "src/a.ts",
+        vec![
+            symbol("src/a.ts", "load", &body, 2),
+            symbol("src/a.ts", "keep", &other, 8),
+        ],
+    );
+    let new = unit(
+        "src/a.ts",
+        vec![
+            symbol("src/a.ts", "read", &body, 2),
+            symbol("src/a.ts", "keep", &other, 8),
+        ],
+    );
+    let mut new_symbols = new.symbols.clone();
+    new_symbols.push(symbol("src/copy.ts", "load", &body, 2));
+
+    let result = diff_symbols(
+        &old.symbols,
+        &new_symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 2, "{:?}", result.changes);
+    let rename = result
+        .changes
+        .iter()
+        .find(|change| change.kind == ChangeType::Rename)
+        .expect("the surviving declaration is renamed");
+    assert_eq!(rename.name, "read");
+    assert_eq!(rename.new.as_ref().unwrap().file, "src/a.ts");
+    let added = result
+        .changes
+        .iter()
+        .find(|change| change.kind == ChangeType::Add)
+        .expect("the copy is an addition");
+    assert_eq!(added.name, "load");
+    assert_eq!(added.new.as_ref().unwrap().file, "src/copy.ts");
+    assert!(!result
+        .changes
+        .iter()
+        .any(|change| change.kind == ChangeType::Move));
 }

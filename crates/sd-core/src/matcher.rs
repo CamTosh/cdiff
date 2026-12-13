@@ -12,6 +12,19 @@ use crate::schema::{
     Options,
 };
 
+/// Body similarity that is strong enough on its own to call a cross-file
+/// same-name pair a move. Matches the fuzzy matcher's floor.
+const MOVE_BODY_SIMILARITY: f64 = 0.45;
+
+/// A weaker body signal only becomes a move when the same pair of files has
+/// another, strongly matching declaration: that is the shape of a file
+/// consolidation, where duplicate scripts fold into one new file.
+const CORROBORATING_IDENTIFIER_SIMILARITY: f64 = 0.50;
+
+/// Two declarations in different files are treated as copies of one symbol
+/// (and only one of them is reported) when their bodies agree this closely.
+const DUPLICATE_BODY_SIMILARITY: f64 = 0.45;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchStage {
     Identity,
@@ -118,13 +131,17 @@ pub fn diff_symbols_with_containers(
     match_identity(
         old_symbols,
         new_symbols,
+        context,
         &mut pairs,
         &mut old_used,
         &mut new_used,
     );
+    let corroborated = corroborated_file_pairs(old_symbols, new_symbols, context);
     match_same_qualified_name(
         old_symbols,
         new_symbols,
+        context,
+        &corroborated,
         &mut pairs,
         &mut old_used,
         &mut new_used,
@@ -162,6 +179,7 @@ pub fn diff_symbols_with_containers(
         &mut old_used,
         &mut new_used,
     );
+    canonicalize_duplicate_moves(old_symbols, new_symbols, &mut pairs, &mut old_used);
 
     let rename_map = build_rename_map(old_symbols, new_symbols, &pairs);
     let parent_move_map = build_parent_move_map(old_symbols, new_symbols, &pairs);
@@ -615,6 +633,7 @@ fn document_location(file: &str, range: SourceRange) -> Location {
 fn match_identity(
     old: &[Symbol],
     new: &[Symbol],
+    context: &MatchContext,
     pairs: &mut Vec<Pair>,
     old_used: &mut [bool],
     new_used: &mut [bool],
@@ -630,6 +649,36 @@ fn match_identity(
         let Some(candidates) = by_hash.get(&old_sym.identity_hash) else {
             continue;
         };
+        // A copy elsewhere must not consume the original: when the same body
+        // survives in the old symbol's own file (possibly renamed), pair that
+        // continuation first and leave the copy as an addition.
+        let copy_elsewhere = candidates.iter().any(|idx| {
+            !new_used[*idx] && !same_logical_file(&old_sym.file, &new[*idx].file, context)
+        });
+        if copy_elsewhere {
+            if let Some(new_idx) = same_file_continuation(old_sym, new, context, new_used) {
+                let stage = if new[new_idx].identity_hash == old_sym.identity_hash {
+                    MatchStage::Identity
+                } else {
+                    MatchStage::ExactBody
+                };
+                let score = if stage == MatchStage::Identity {
+                    1.0
+                } else {
+                    0.97
+                };
+                pairs.push(Pair {
+                    old_idx,
+                    new_idx,
+                    stage,
+                    score,
+                    ambiguous: false,
+                });
+                old_used[old_idx] = true;
+                new_used[new_idx] = true;
+                continue;
+            }
+        }
         if let Some(new_idx) = choose_candidate(old_sym, new, candidates, new_used) {
             pairs.push(Pair {
                 old_idx,
@@ -644,9 +693,54 @@ fn match_identity(
     }
 }
 
+fn same_logical_file(old_file: &str, new_file: &str, context: &MatchContext) -> bool {
+    old_file == new_file
+        || context
+            .file_moves
+            .get(old_file)
+            .map(|moved_to| moved_to == new_file)
+            .unwrap_or(false)
+}
+
+/// An unused symbol in the old symbol's own file (or the file it was renamed
+/// to) with the same body. Used only to protect a surviving declaration from
+/// being consumed by a copy that appeared elsewhere.
+fn same_file_continuation(
+    old: &Symbol,
+    new: &[Symbol],
+    context: &MatchContext,
+    new_used: &[bool],
+) -> Option<usize> {
+    let mut best: Option<(usize, u32, bool, bool)> = None;
+    for (idx, sym) in new.iter().enumerate() {
+        if new_used[idx]
+            || sym.kind != old.kind
+            || sym.body_hash != old.body_hash
+            || !same_logical_file(&old.file, &sym.file, context)
+        {
+            continue;
+        }
+        let key = (
+            line_distance(old, sym),
+            sym.name != old.name,
+            sym.signature_hash != old.signature_hash,
+        );
+        if best
+            .map(|(_, distance, renamed, resig)| key < (distance, renamed, resig))
+            .unwrap_or(true)
+        {
+            best = Some((idx, key.0, key.1, key.2));
+        }
+    }
+    best.map(|(idx, ..)| idx)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn match_same_qualified_name(
     old: &[Symbol],
     new: &[Symbol],
+    context: &MatchContext,
+    corroborated: &HashSet<(String, String)>,
     pairs: &mut Vec<Pair>,
     old_used: &mut [bool],
     new_used: &mut [bool],
@@ -673,7 +767,18 @@ fn match_same_qualified_name(
         )) else {
             continue;
         };
-        if let Some(new_idx) = choose_candidate(old_sym, new, candidates, new_used) {
+        // A same qualified name is not enough across files: two unrelated
+        // functions can share `init`. Require body evidence or a corroborating
+        // move between the same two files, so only real relocations pair.
+        let viable: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|idx| {
+                !new_used[*idx]
+                    && cross_file_move_plausible(old_sym, &new[*idx], context, corroborated)
+            })
+            .collect();
+        if let Some(new_idx) = choose_candidate(old_sym, new, &viable, new_used) {
             pairs.push(Pair {
                 old_idx,
                 new_idx,
@@ -685,6 +790,112 @@ fn match_same_qualified_name(
             new_used[new_idx] = true;
         }
     }
+}
+
+/// File pairs where a strong symbol match already proves that a declaration
+/// moved from one file to the other. This lets a heavily rewritten sibling
+/// move with its file instead of being reported as remove + add.
+fn corroborated_file_pairs(
+    old: &[Symbol],
+    new: &[Symbol],
+    context: &MatchContext,
+) -> HashSet<(String, String)> {
+    let mut by_name: HashMap<(SymbolKind, &str), Vec<usize>> = HashMap::new();
+    for (idx, sym) in new.iter().enumerate() {
+        by_name
+            .entry((sym.kind, sym.name.as_str()))
+            .or_default()
+            .push(idx);
+    }
+    let mut out: HashSet<(String, String)> = context
+        .file_moves
+        .iter()
+        .map(|(old_path, new_path)| (old_path.clone(), new_path.clone()))
+        .collect();
+    for old_sym in old {
+        let Some(candidates) = by_name.get(&(old_sym.kind, old_sym.name.as_str())) else {
+            continue;
+        };
+        for &new_idx in candidates {
+            let new_sym = &new[new_idx];
+            if old_sym.file == new_sym.file {
+                continue;
+            }
+            if strong_body_match(old_sym, new_sym) {
+                out.insert((old_sym.file.clone(), new_sym.file.clone()));
+            }
+        }
+    }
+    out
+}
+
+fn strong_body_match(old: &Symbol, new: &Symbol) -> bool {
+    if old.body_hash == new.body_hash {
+        return true;
+    }
+    !old.shingles.is_empty()
+        && !new.shingles.is_empty()
+        && jaccard_sorted(&old.shingles, &new.shingles) >= MOVE_BODY_SIMILARITY
+}
+
+fn cross_file_move_plausible(
+    old: &Symbol,
+    new: &Symbol,
+    context: &MatchContext,
+    corroborated: &HashSet<(String, String)>,
+) -> bool {
+    if old.file == new.file {
+        return true;
+    }
+    if context
+        .file_moves
+        .get(&old.file)
+        .map(|moved_to| moved_to == &new.file)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if strong_body_match(old, new) {
+        return true;
+    }
+    let moderate = old.kind == new.kind
+        && old.name == new.name
+        && old.parent == new.parent
+        && size_ratio(old, new) >= 0.5
+        && identifier_similarity(old, new) >= CORROBORATING_IDENTIFIER_SIMILARITY;
+    if !moderate {
+        return false;
+    }
+    // A same-signature rewrite keeps enough of the declaration to be a move on
+    // its own. A changed signature needs the sibling-move corroboration that
+    // marks a file consolidation; a lone same-named function in an unrelated
+    // file has neither.
+    old.signature_hash == new.signature_hash
+        || corroborated.contains(&(old.file.clone(), new.file.clone()))
+}
+
+/// Jaccard similarity of the identifier sets in two bodies. Punctuation and
+/// keywords are ignored so two implementations of the same function remain
+/// recognisable while unrelated functions with the same name do not.
+fn identifier_similarity(old: &Symbol, new: &Symbol) -> f64 {
+    let old_idents: HashSet<&str> = old
+        .body_tokens
+        .iter()
+        .filter(|token| token.is_ident)
+        .map(|token| token.text.as_ref())
+        .collect();
+    let new_idents: HashSet<&str> = new
+        .body_tokens
+        .iter()
+        .filter(|token| token.is_ident)
+        .map(|token| token.text.as_ref())
+        .collect();
+    if old_idents.is_empty() && new_idents.is_empty() {
+        return 1.0;
+    }
+    let intersection = old_idents.intersection(&new_idents).count();
+    let union = old_idents.union(&new_idents).count();
+    intersection as f64 / union as f64
 }
 
 fn match_exact_body(
@@ -1035,6 +1246,121 @@ fn match_children_of_moved_parents(
             new_used[new_idx] = true;
         }
     }
+}
+
+/// When several removed files carry equivalent copies of the same declaration
+/// and only one copy moved into the new file, only one `move` row is truthful.
+/// Prefer the copy from the file that still has an unpaired declaration (the
+/// primary source); the file whose declarations were wholly absorbed is a
+/// duplicate. The remaining equivalents are not reported as removals either:
+/// the moved symbol stands for the whole duplicate group.
+fn canonicalize_duplicate_moves(
+    old: &[Symbol],
+    new: &[Symbol],
+    pairs: &mut [Pair],
+    old_used: &mut [bool],
+) {
+    for pair in pairs.iter_mut() {
+        let current_old = pair.old_idx;
+        let new_sym = &new[pair.new_idx];
+        if old[current_old].file == new_sym.file {
+            continue;
+        }
+        let mut equivalents: Vec<usize> = old
+            .iter()
+            .enumerate()
+            .filter(|(idx, sym)| {
+                *idx != current_old
+                    && !old_used[*idx]
+                    && sym.file != old[current_old].file
+                    && same_declaration_group(sym, &old[current_old])
+                    && duplicate_equivalent(sym, &old[current_old])
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if equivalents.is_empty() {
+            continue;
+        }
+        let has_unpaired = |file: &str| {
+            old.iter()
+                .enumerate()
+                .any(|(idx, sym)| sym.file == file && !old_used[idx])
+        };
+        let representative = if has_unpaired(&old[current_old].file) {
+            current_old
+        } else {
+            equivalents.retain(|idx| has_unpaired(&old[*idx].file));
+            equivalents
+                .iter()
+                .copied()
+                .max_by(|left, right| {
+                    representative_key(&old[*left], new_sym)
+                        .cmp(&representative_key(&old[*right], new_sym))
+                        .then_with(|| old[*right].file.cmp(&old[*left].file))
+                        .then_with(|| {
+                            old[*right]
+                                .range
+                                .start_line
+                                .cmp(&old[*left].range.start_line)
+                        })
+                })
+                .unwrap_or(current_old)
+        };
+        if representative != current_old {
+            // The representative is equivalent but not necessarily identical,
+            // so an identity/exact-body confidence would overstate the match.
+            if matches!(pair.stage, MatchStage::Identity | MatchStage::ExactBody)
+                && old[representative].identity_hash != new_sym.identity_hash
+            {
+                pair.stage = MatchStage::SameQualifiedName;
+                pair.score = 0.95;
+            }
+            old_used[representative] = true;
+            pair.old_idx = representative;
+        }
+        for (idx, sym) in old.iter().enumerate() {
+            if !old_used[idx]
+                && sym.file != old[representative].file
+                && same_declaration_group(sym, &old[representative])
+                && duplicate_equivalent(sym, &old[representative])
+            {
+                old_used[idx] = true;
+            }
+        }
+    }
+}
+
+fn representative_key(sym: &Symbol, new: &Symbol) -> (bool, bool, i64, i64, u32) {
+    (
+        sym.signature_hash == new.signature_hash,
+        sym.parent == new.parent,
+        (jaccard_sorted(&sym.shingles, &new.shingles) * 1_000_000.0) as i64,
+        (identifier_similarity(sym, new) * 1_000_000.0) as i64,
+        u32::MAX - sym.range.start_line.abs_diff(new.range.start_line),
+    )
+}
+
+fn same_declaration_group(left: &Symbol, right: &Symbol) -> bool {
+    left.kind == right.kind
+        && left.name == right.name
+        && left.qualified_name == right.qualified_name
+        && left.parent == right.parent
+        && branch_leaf(left.branch.as_deref()) == branch_leaf(right.branch.as_deref())
+}
+
+fn duplicate_equivalent(left: &Symbol, right: &Symbol) -> bool {
+    if left.body_hash == right.body_hash {
+        return true;
+    }
+    if !left.shingles.is_empty()
+        && !right.shingles.is_empty()
+        && jaccard_sorted(&left.shingles, &right.shingles) >= DUPLICATE_BODY_SIMILARITY
+    {
+        return true;
+    }
+    left.signature_hash == right.signature_hash
+        && size_ratio(left, right) >= 0.5
+        && identifier_similarity(left, right) >= CORROBORATING_IDENTIFIER_SIMILARITY
 }
 
 /// Container matching state. `map` and `moved` are used to decide whether a

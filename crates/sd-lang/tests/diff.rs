@@ -459,3 +459,185 @@ fn same_file_rename_with_rewrite_is_modify() {
         Some(&serde_json::Value::String("foo".to_string()))
     );
 }
+
+#[test]
+fn consolidating_two_deleted_scripts_reports_one_move_per_symbol() {
+    let features = parse(
+        Language::TypeScript,
+        "scripts/_debug-features.ts",
+        r#"
+function loadEnv(path: string): Record<string, string> {
+  const raw = readFileSync(path, "utf8");
+  const env: Record<string, string> = {};
+  return env;
+}
+
+async function main() {
+  const env = loadEnv("./.env");
+  await initGEE(env);
+  console.log("done");
+}
+"#,
+    );
+    let sample = parse(
+        Language::TypeScript,
+        "scripts/_debug-sample.ts",
+        r#"
+function loadEnv(path: string): Record<string, string> {
+  const raw = readFileSync(path, "utf8");
+  const env: Record<string, string> = {};
+  flush(env);
+  return env;
+}
+
+function chunkByCell<T extends { lat: number }>(items: T[]): T[][] {
+  const map = new Map<string, T[]>();
+  return [...map.values()];
+}
+
+async function main() {
+  const env = loadEnv("./.env");
+  await initGEE(env);
+  console.log("done");
+}
+"#,
+    );
+    let consolidated = parse(
+        Language::TypeScript,
+        "scripts/inspect-cannabis.ts",
+        r#"
+function loadEnv(path: string): Record<string, string> {
+  const raw = readFileSync(path, "utf8");
+  const env: Record<string, string> = {};
+  flush(env);
+  return env;
+}
+
+async function main(): Promise<void> {
+  const env = loadEnv("./.env");
+  await initGEE(env);
+  console.log("done");
+}
+"#,
+    );
+
+    let mut old_symbols = features.symbols.clone();
+    old_symbols.extend(sample.symbols.clone());
+    let result = diff_symbols(
+        &old_symbols,
+        &consolidated.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+
+    let moved: Vec<_> = result
+        .changes
+        .iter()
+        .filter(|change| change.kind == ChangeType::Move)
+        .collect();
+    assert_eq!(moved.len(), 2, "{:?}", result.changes);
+    assert!(moved
+        .iter()
+        .all(|change| change.old.as_ref().unwrap().file == "scripts/_debug-sample.ts"));
+    let removed: Vec<_> = result
+        .changes
+        .iter()
+        .filter(|change| change.kind == ChangeType::Remove)
+        .map(|change| change.name.as_str())
+        .collect();
+    assert_eq!(removed, vec!["chunkByCell"]);
+    assert!(!result.changes.iter().any(|change| {
+        matches!(change.kind, ChangeType::Remove | ChangeType::Add)
+            && matches!(change.name.as_str(), "loadEnv" | "main")
+    }));
+    let counts = sd_core::schema::ChangeCounts::from_changes(&result.changes);
+    assert_eq!(
+        counts.add + counts.remove + counts.rename + counts.moved + counts.modify,
+        result.changes.len()
+    );
+}
+
+#[test]
+fn same_named_unrelated_functions_are_not_a_move() {
+    let old = parse(
+        Language::TypeScript,
+        "db.ts",
+        r#"
+export function init(): void {
+  connectDatabasePool();
+  warmPreparedStatements();
+}
+"#,
+    );
+    let new = parse(
+        Language::TypeScript,
+        "ui.ts",
+        r#"
+export function init(): void {
+  renderTemplates();
+  flushStyleCache();
+}
+"#,
+    );
+    let result = diff_symbols(
+        &old.symbols,
+        &new.symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 2, "{:?}", result.changes);
+    assert!(!result
+        .changes
+        .iter()
+        .any(|change| change.kind == ChangeType::Move));
+    assert!(result
+        .changes
+        .iter()
+        .any(|change| change.kind == ChangeType::Remove));
+    assert!(result
+        .changes
+        .iter()
+        .any(|change| change.kind == ChangeType::Add));
+}
+
+#[test]
+fn a_copy_of_a_surviving_symbol_is_an_add() {
+    let old = parse(
+        Language::TypeScript,
+        "src/a.ts",
+        r#"
+export function foo(): number {
+  return computeValue();
+}
+"#,
+    );
+    let new_a = parse(
+        Language::TypeScript,
+        "src/a.ts",
+        r#"
+export function foo(): number {
+  return computeValue();
+}
+"#,
+    );
+    let copy = parse(
+        Language::TypeScript,
+        "src/copy.ts",
+        r#"
+export function foo(): number {
+  return computeValue();
+}
+"#,
+    );
+    let mut new_symbols = new_a.symbols.clone();
+    new_symbols.extend(copy.symbols.clone());
+    let result = diff_symbols(
+        &old.symbols,
+        &new_symbols,
+        &Options::default(),
+        &MatchContext::default(),
+    );
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    assert_eq!(result.changes[0].kind, ChangeType::Add);
+    assert_eq!(result.changes[0].new.as_ref().unwrap().file, "src/copy.ts");
+}
