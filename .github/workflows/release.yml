@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to build binaries for, fully formed (e.g. refs/tags/v0.1.0). Leave empty to publish crates only."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -11,22 +16,26 @@ permissions:
 jobs:
   create-release:
     name: Create GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0
       - uses: taiki-e/create-gh-release-action@v1
         with:
           changelog: CHANGELOG.md
+          ref: ${{ inputs.release_tag || github.ref }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   binaries:
     name: Binaries (${{ matrix.target }})
     needs: create-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -34,14 +43,16 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -51,18 +62,21 @@ jobs:
         with:
           bin: cdiff
           target: ${{ matrix.target }}
+          ref: ${{ inputs.release_tag || github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload cdiff-api
         uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: cdiff-api
           target: ${{ matrix.target }}
+          ref: ${{ inputs.release_tag || github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload cdiff-mcp
         uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: cdiff-mcp
           target: ${{ matrix.target }}
+          ref: ${{ inputs.release_tag || github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
   publish:
@@ -72,6 +86,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Publish

@@ -30,6 +30,20 @@ CARGO_REGISTRY_TOKEN=... ./scripts/publish-crates.sh
 
 The script skips versions that already exist on crates.io.
 
+## Rebuild binaries for an existing tag
+
+The `Release` workflow creates the GitHub Release and then attaches the four
+platform archives to it. If a release's assets are missing (for example because
+a runner image was retired), dispatch the workflow manually:
+
+1. **Actions → Release → Run workflow** on `main`;
+2. set `release_tag` to the existing tag as a full ref, e.g.
+   `refs/tags/v0.1.0`;
+3. run it. The binaries are built from that tag and attached to its release;
+   the crates.io step skips versions that already exist.
+
+Leave `release_tag` empty to run only the crates.io publish step.
+
 ## Move to trusted publishing
 
 After the first successful publish:
