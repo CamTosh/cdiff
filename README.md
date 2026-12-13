@@ -218,10 +218,10 @@ cdiff --format toon -- src/auth.ts src/api.ts
 A useful alias:
 
 ```bash
-git config --global alias.sd '!cdiff'
-git sd
-git sd --staged
-git sd main...HEAD
+git config --global alias.cdiff '!cdiff'
+git cdiff
+git cdiff --staged
+git cdiff main...HEAD
 ```
 
 When the range contains exactly one commit, the response includes its full
