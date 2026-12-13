@@ -421,10 +421,8 @@ fn signature_tokens(node: Node<'_>, source: &str) -> Vec<Token> {
 
 fn class_signature_tokens(node: Node<'_>, source: &str) -> Vec<Token> {
     let mut out = Vec::new();
-    for field in ["type_parameters"] {
-        if let Some(child) = node.child_by_field_name(field) {
-            out.extend(collect_tokens(child, source, &TokenOptions::SIGNATURE));
-        }
+    if let Some(child) = node.child_by_field_name("type_parameters") {
+        out.extend(collect_tokens(child, source, &TokenOptions::SIGNATURE));
     }
     for child in named_children(node) {
         match child.kind() {
