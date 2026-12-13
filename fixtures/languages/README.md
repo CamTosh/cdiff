@@ -22,6 +22,6 @@ python3 bench/fixture_bench.py
 ```
 
 To add a language, add a directory with `service` and `format` pairs, then add
-two manifest entries with exact expected changes. The test asserts 12
-languages/24 cases, so update those counts deliberately when extending the
+two manifest entries with exact expected changes. The test asserts 15
+languages/30 cases, so update those counts deliberately when extending the
 corpus.

@@ -19,6 +19,11 @@ CASES = {
         "export function fetch(id: number) { return id; }",
         "export function get(id: number) { return id; }",
     ),
+    "javascript": (
+        "js",
+        "export function fetch(id) { return id; }",
+        "export function get(id) { return id; }",
+    ),
     "tsx": (
         "tsx",
         "export function fetch(id: number) { return id; }",
@@ -73,6 +78,16 @@ CASES = {
         "swift",
         "func fetch(_ id: Int) -> Int { return id }",
         "func get(_ id: Int) -> Int { return id }",
+    ),
+    "ruby": (
+        "rb",
+        "def fetch(id)\n  id\nend\n",
+        "def get(id)\n  id\nend\n",
+    ),
+    "bash": (
+        "sh",
+        "#!/usr/bin/env bash\nfetch() {\n  echo \"$1\"\n}\n",
+        "#!/usr/bin/env bash\nget() {\n  echo \"$1\"\n}\n",
     ),
 }
 

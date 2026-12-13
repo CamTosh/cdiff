@@ -1,6 +1,6 @@
 # cdiff
 
-Semantic diff for TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift.
+Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash.
 
 `cdiff` compares two git revisions, or two files, and reports symbol-level
 changes instead of a line patch.

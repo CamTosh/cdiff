@@ -31,6 +31,7 @@
     "language": {
       "enum": [
         "typescript",
+        "javascript",
         "tsx",
         "python",
         "go",
@@ -42,6 +43,8 @@
         "java",
         "csharp",
         "swift",
+        "ruby",
+        "bash",
         "mixed"
       ],
       "description": "Language of the comparison, or `mixed` for a multi-language repository."

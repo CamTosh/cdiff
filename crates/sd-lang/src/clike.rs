@@ -48,6 +48,8 @@ fn grammar(language: Language) -> tree_sitter::Language {
         Language::Java => tree_sitter_java::LANGUAGE.into(),
         Language::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         Language::Swift => tree_sitter_swift::LANGUAGE.into(),
+        Language::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        Language::Bash => tree_sitter_bash::LANGUAGE.into(),
         _ => unreachable!("clike parser called for {language:?}"),
     }
 }
@@ -229,6 +231,8 @@ fn should_recurse(language: Language, kind: &str) -> bool {
                 | "union_declaration"
                 | "opaque_declaration"
         ),
+        Language::Ruby => matches!(kind, "program" | "body_statement" | "singleton_class"),
+        Language::Bash => matches!(kind, "program"),
         _ => false,
     }
 }
@@ -352,6 +356,20 @@ fn classify(
             }),
             _ => None,
         },
+        Language::Ruby => match kind {
+            "class" => Some(SymbolKind::Class),
+            "module" => Some(SymbolKind::Module),
+            "method" | "singleton_method" => Some(if parent_is_type {
+                SymbolKind::Method
+            } else {
+                SymbolKind::Function
+            }),
+            _ => None,
+        },
+        Language::Bash => match kind {
+            "function_definition" => Some(SymbolKind::Function),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -364,6 +382,7 @@ fn is_type_kind(kind: SymbolKind) -> bool {
             | SymbolKind::Struct
             | SymbolKind::Enum
             | SymbolKind::TypeAlias
+            | SymbolKind::Module
     )
 }
 
@@ -387,7 +406,7 @@ fn extract_symbol(
     let body = node.child_by_field_name("body");
     let params = param_info(language, node, source, body);
     let mut signature_tokens = collect_header_tokens(node, source, body, &params.ranges);
-    let mut signature_text = header_text(node, source);
+    let mut signature_text = header_text(language, node, source);
     if is_forced {
         signature_tokens = vec![
             Token::new("keyword", kind.as_str(), false),
@@ -395,7 +414,7 @@ fn extract_symbol(
         ];
         signature_text = format!("{} {}", kind.as_str(), name);
     }
-    let body_tokens = if matches!(kind, SymbolKind::Function | SymbolKind::Method) {
+    let mut body_tokens = if matches!(kind, SymbolKind::Function | SymbolKind::Method) {
         match body {
             Some(body) => collect_body_tokens(body, source, &params.names),
             None => signature_body_fingerprint(&signature_tokens, &name),
@@ -409,6 +428,11 @@ fn extract_symbol(
                 ]
             })
     };
+    if language == Language::Bash {
+        while body_tokens.len() < 6 {
+            body_tokens.push(Token::new("body", "bash", false));
+        }
+    }
     Some(make_symbol(SymbolParts {
         kind,
         name: name.clone(),
@@ -534,7 +558,7 @@ fn param_info(
         ranges: HashSet::new(),
         names: HashMap::new(),
     };
-    if language == Language::Swift {
+    if matches!(language, Language::Swift | Language::Ruby | Language::Bash) {
         return info;
     }
     collect_param_info(node, source, body, &mut info);
@@ -772,12 +796,16 @@ fn is_comment(kind: &str) -> bool {
 }
 
 fn is_ident_kind(kind: &str) -> bool {
-    kind.contains("identifier") || matches!(kind, "name" | "variable_name")
+    kind.contains("identifier") || matches!(kind, "name" | "variable_name" | "word" | "constant")
 }
 
-fn header_text(node: Node<'_>, source: &str) -> String {
+fn header_text(language: Language, node: Node<'_>, source: &str) -> String {
     let text = node_text(node, source);
-    let header = text.split('{').next().unwrap_or(&text).trim();
+    let header = if language == Language::Ruby {
+        text.lines().next().unwrap_or(&text).trim()
+    } else {
+        text.split('{').next().unwrap_or(&text).trim()
+    };
     header.trim_end_matches(';').trim().to_string()
 }
 
@@ -789,7 +817,7 @@ fn qualify(parent: Option<&str>, name: &str) -> String {
 }
 
 fn is_public(language: Language, node: Node<'_>, source: &str) -> bool {
-    let header = header_text(node, source);
+    let header = header_text(language, node, source);
     match language {
         Language::Rust => header.contains("pub"),
         Language::Java | Language::CSharp => header.contains("public "),
@@ -797,6 +825,11 @@ fn is_public(language: Language, node: Node<'_>, source: &str) -> bool {
         Language::Php => !header.contains("private ") && !header.contains("protected "),
         Language::C | Language::Cpp => !header.contains("static "),
         Language::Zig => header.contains("pub "),
+        Language::Ruby => {
+            !header.trim_start().starts_with("private")
+                && !header.trim_start().starts_with("protected")
+        }
+        Language::Bash => true,
         _ => true,
     }
 }

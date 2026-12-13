@@ -123,6 +123,7 @@ impl EngineInfo {
     pub fn current() -> Self {
         let mut grammars = BTreeMap::new();
         grammars.insert("typescript".to_string(), "0.23.2".to_string());
+        grammars.insert("javascript".to_string(), "0.25.0".to_string());
         grammars.insert("tsx".to_string(), "0.23.2".to_string());
         grammars.insert("python".to_string(), "0.25.0".to_string());
         grammars.insert("go".to_string(), "0.25.0".to_string());
@@ -134,6 +135,8 @@ impl EngineInfo {
         grammars.insert("java".to_string(), "0.23.5".to_string());
         grammars.insert("csharp".to_string(), "0.24.0".to_string());
         grammars.insert("swift".to_string(), "0.7.4".to_string());
+        grammars.insert("ruby".to_string(), "0.23.1".to_string());
+        grammars.insert("bash".to_string(), "0.25.1".to_string());
         Self {
             name: "cdiff".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),

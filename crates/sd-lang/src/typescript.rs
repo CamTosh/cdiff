@@ -18,15 +18,36 @@ const CLASS_BODY_SKIP: &[&str] = &[
 ];
 
 pub fn parse(path: &str, source: &str, tsx: bool) -> FileUnit {
-    let mut parser = Parser::new();
-    let language = if tsx {
-        tree_sitter_typescript::LANGUAGE_TSX.into()
+    let (language, grammar) = if tsx {
+        (Language::Tsx, tree_sitter_typescript::LANGUAGE_TSX.into())
     } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+        (
+            Language::TypeScript,
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        )
     };
+    parse_with_language(path, source, grammar, language)
+}
+
+pub fn parse_javascript(path: &str, source: &str) -> FileUnit {
+    parse_with_language(
+        path,
+        source,
+        tree_sitter_javascript::LANGUAGE.into(),
+        Language::JavaScript,
+    )
+}
+
+fn parse_with_language(
+    path: &str,
+    source: &str,
+    grammar: tree_sitter::Language,
+    language: Language,
+) -> FileUnit {
+    let mut parser = Parser::new();
     parser
-        .set_language(&language)
-        .expect("failed to load TypeScript grammar");
+        .set_language(&grammar)
+        .expect("failed to load JavaScript/TypeScript grammar");
     let tree = parser
         .parse(source, None)
         .expect("tree-sitter returned no tree");
@@ -63,18 +84,7 @@ pub fn parse(path: &str, source: &str, tsx: bool) -> FileUnit {
             symbol.parse_quality = ParseQuality::Degraded;
         }
     }
-    FileUnit::new(
-        path,
-        if tsx {
-            Language::Tsx
-        } else {
-            Language::TypeScript
-        },
-        source,
-        symbols,
-        parse_quality,
-        Vec::new(),
-    )
+    FileUnit::new(path, language, source, symbols, parse_quality, Vec::new())
 }
 
 fn walk_top_level(

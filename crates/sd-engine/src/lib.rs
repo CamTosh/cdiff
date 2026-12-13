@@ -415,6 +415,7 @@ impl Engine {
 fn default_path(language: Language) -> &'static str {
     match language {
         Language::TypeScript => "input.ts",
+        Language::JavaScript => "input.js",
         Language::Tsx => "input.tsx",
         Language::Python => "input.py",
         Language::Go => "input.go",
@@ -426,6 +427,8 @@ fn default_path(language: Language) -> &'static str {
         Language::Java => "input.java",
         Language::CSharp => "input.cs",
         Language::Swift => "input.swift",
+        Language::Ruby => "input.rb",
+        Language::Bash => "input.sh",
     }
 }
 
@@ -521,7 +524,7 @@ pub fn language_from_str(value: &str) -> Result<Language, EngineError> {
     Language::from_str(value).map_err(|_| {
         EngineError::invalid(
             format!("unsupported language `{value}`"),
-            "Use typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp or swift.",
+            "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby or bash.",
         )
     })
 }

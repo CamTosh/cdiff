@@ -161,6 +161,39 @@ fn specs() -> Vec<Spec> {
             type_new: "class Account {}",
             method: Some(("class User { func get() -> Int { return 1 } }", "get")),
         },
+        Spec {
+            language: Language::JavaScript,
+            ext: "js",
+            function: "export function fetch(id) { return id; }",
+            renamed: "export function get(id) { return id; }",
+            modified: "export function fetch(id) { return id + 1; }",
+            formatted: "export function fetch(id) {\n  // comment\n  return id;\n}",
+            type_old: "export class User {}",
+            type_new: "export class Account {}",
+            method: Some(("export class User { get() { return 1; } }", "get")),
+        },
+        Spec {
+            language: Language::Ruby,
+            ext: "rb",
+            function: "def fetch(id)\n  id\nend\n",
+            renamed: "def get(id)\n  id\nend\n",
+            modified: "def fetch(id)\n  id + 1\nend\n",
+            formatted: "# comment\ndef fetch(id)\n  id\nend\n",
+            type_old: "class User\nend\n",
+            type_new: "class Account\nend\n",
+            method: Some(("class User\n  def get\n    1\n  end\nend\n", "get")),
+        },
+        Spec {
+            language: Language::Bash,
+            ext: "sh",
+            function: "#!/usr/bin/env bash\nfetch() {\n  echo \"$1\"\n}\n",
+            renamed: "#!/usr/bin/env bash\nget() {\n  echo \"$1\"\n}\n",
+            modified: "#!/usr/bin/env bash\nfetch() {\n  echo \"$2\"\n}\n",
+            formatted: "#!/usr/bin/env bash\n# comment\nfetch() {\n  echo \"$1\"\n}\n",
+            type_old: "",
+            type_new: "",
+            method: None,
+        },
     ]
 }
 
@@ -258,6 +291,9 @@ fn formatting_is_noise_for_every_language() {
 #[test]
 fn type_rename_for_every_language() {
     for spec in specs() {
+        if spec.type_old.is_empty() || spec.type_new.is_empty() {
+            continue;
+        }
         let result = parse_pair(&spec, spec.type_old, spec.type_new);
         assert_eq!(
             result.changes.len(),

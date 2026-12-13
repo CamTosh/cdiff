@@ -3,7 +3,7 @@ name = "sd-lang"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Tree-sitter language adapters for cdiff: TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift"
+description = "Tree-sitter language adapters for cdiff: TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash"
 repository.workspace = true
 homepage.workspace = true
 keywords = ['diff', 'semantic', 'tree-sitter', 'typescript', 'python']
@@ -26,6 +26,9 @@ tree-sitter-zig.workspace = true
 tree-sitter-java.workspace = true
 tree-sitter-c-sharp.workspace = true
 tree-sitter-swift.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-ruby.workspace = true
+tree-sitter-bash.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

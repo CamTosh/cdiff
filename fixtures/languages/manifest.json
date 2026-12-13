@@ -358,5 +358,98 @@
     "old": "swift/format/old.swift",
     "new": "swift/format/new.swift",
     "expected": []
+  },
+  {
+    "language": "javascript",
+    "case": "service",
+    "old": "javascript/service/old.js",
+    "new": "javascript/service/new.js",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "javascript",
+    "case": "format",
+    "old": "javascript/format/old.js",
+    "new": "javascript/format/new.js",
+    "expected": []
+  },
+  {
+    "language": "ruby",
+    "case": "service",
+    "old": "ruby/service/old.rb",
+    "new": "ruby/service/new.rb",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "get_user"
+      },
+      {
+        "type": "modify",
+        "name": "save_user"
+      },
+      {
+        "type": "add",
+        "name": "list_users"
+      },
+      {
+        "type": "remove",
+        "name": "delete_user"
+      }
+    ]
+  },
+  {
+    "language": "ruby",
+    "case": "format",
+    "old": "ruby/format/old.rb",
+    "new": "ruby/format/new.rb",
+    "expected": []
+  },
+  {
+    "language": "bash",
+    "case": "service",
+    "old": "bash/service/old.sh",
+    "new": "bash/service/new.sh",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "get_user"
+      },
+      {
+        "type": "modify",
+        "name": "save_user"
+      },
+      {
+        "type": "add",
+        "name": "list_users"
+      },
+      {
+        "type": "remove",
+        "name": "delete_user"
+      }
+    ]
+  },
+  {
+    "language": "bash",
+    "case": "format",
+    "old": "bash/format/old.sh",
+    "new": "bash/format/new.sh",
+    "expected": []
   }
 ]

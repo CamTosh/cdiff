@@ -4,7 +4,7 @@
 [![crates.io](https://img.shields.io/crates/v/cdiff.svg)](https://crates.io/crates/cdiff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Semantic diff for TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift — for humans and coding agents.**
+**Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash — for humans and coding agents.**
 
 `cdiff` answers a different question from `git diff`:
 
@@ -58,6 +58,7 @@ cargo build --release --workspace
 | Language | Extensions | Extracted declarations | Adapter |
 |---|---|---|---|
 | TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums | dedicated |
+| JavaScript | `.js` `.mjs` `.cjs` `.jsx` | functions, methods, classes, arrow functions | JS/TS |
 | Python | `.py` `.pyi` | functions, methods, classes | dedicated |
 | Go | `.go` | functions, methods, structs, interfaces, types | dedicated |
 | Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, impls | C-like |
@@ -68,12 +69,15 @@ cargo build --release --workspace
 | Java | `.java` | methods, constructors, classes, interfaces, enums, records | C-like |
 | C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates | C-like |
 | Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases | C-like |
+| Ruby | `.rb` `.rake` | methods, singleton methods, classes, modules | C-like |
+| Bash | `.sh` `.bash` | functions | C-like |
 
 The semantic matcher is shared across languages. A rename, move, add, remove or
 signature change has the same JSON shape everywhere.
 
-**Coverage is not equal maturity.** TypeScript, Python and Go have dedicated
-normalization; the other languages share a conservative C-like adapter. The
+**Coverage is not equal maturity.** TypeScript/JavaScript share a dedicated
+JS/TS extractor and Python/Go have dedicated adapters; the other languages
+share a conservative C-like adapter. The
 JSON exposes confidence, evidence and risk so callers do not have to treat
 every match as equally trustworthy.
 
@@ -191,27 +195,30 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Real fixture benchmark
 
-The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 24 real
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 30 real
 old/new cases: a service refactor and a comment/formatting variant for every
-language. The service case exercises rename, signature modification, addition
-and removal in one realistic file.
+language mode. The service case exercises rename, signature modification,
+addition and removal in one realistic file.
 
 Release build, 20 warm runs per language:
 
 | Language | p50 | p95 |
 |---|---:|---:|
-| TypeScript | 6.0 ms | 6.4 ms |
-| TSX | 5.7 ms | 6.0 ms |
-| Python | 5.6 ms | 6.2 ms |
-| Go | 5.7 ms | 6.1 ms |
-| Rust | 5.8 ms | 6.1 ms |
-| PHP | 5.9 ms | 6.1 ms |
-| C | 5.7 ms | 6.1 ms |
-| C++ | 5.8 ms | 6.2 ms |
-| Zig | 5.8 ms | 6.1 ms |
-| Java | 5.7 ms | 6.0 ms |
-| C# | 5.9 ms | 6.2 ms |
-| Swift | 5.8 ms | 6.1 ms |
+| TypeScript | 4.7 ms | 5.0 ms |
+| JavaScript | 5.8 ms | 7.5 ms |
+| TSX | 4.4 ms | 4.7 ms |
+| Python | 5.1 ms | 5.5 ms |
+| Go | 4.9 ms | 5.9 ms |
+| Rust | 5.7 ms | 6.1 ms |
+| PHP | 5.5 ms | 6.2 ms |
+| C | 5.4 ms | 6.6 ms |
+| C++ | 4.7 ms | 5.4 ms |
+| Zig | 5.0 ms | 5.9 ms |
+| Java | 4.7 ms | 5.2 ms |
+| C# | 5.3 ms | 6.0 ms |
+| Swift | 5.2 ms | 6.0 ms |
+| Ruby | 5.7 ms | 9.3 ms |
+| Bash | 4.6 ms | 5.1 ms |
 
 ```bash
 python3 bench/fixture_bench.py          # benchmark the real fixtures
@@ -221,7 +228,7 @@ python3 bench/language_bench.py --check # synthetic one-rename smoke check
 
 ### Correctness
 
-- 61 tests, including an 8-test × 12-language matrix (96 language cases), a 24-case real fixture corpus, formatting-only no-op, cross-file moves, class/type
+- 63 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 30-case real fixture corpus, formatting-only no-op, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;

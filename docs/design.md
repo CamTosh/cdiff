@@ -77,7 +77,7 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 | Crate | Responsibility |
 |---|---|
 | `sd-core` | Semantic model, normalization, matching, output schema |
-| `sd-lang` | tree-sitter adapters for TS/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift |
+| `sd-lang` | tree-sitter adapters for TS/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash |
 | `sd-git` | Git object access, raw diff, worktree/index, commit metadata |
 | `sd-engine` | Shared orchestration: parse, match, stats, commit |
 | `sd-format` | JSON, TOON and text renderers |
@@ -88,8 +88,9 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 The boundaries are enforced by `scripts/check-boundaries.sh`. Frontends must
 not parse source or run git; `sd-engine` must not know about clap, axum or MCP.
 
-TypeScript, Python and Go have dedicated adapters. Rust, PHP, C, C++, Zig, Java,
-C# and Swift share a conservative C-like adapter. Every one of them still uses
+TypeScript and JavaScript share a dedicated JS/TS extractor; Python and Go have
+dedicated adapters. Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash share
+a conservative C-like adapter. Every one of them still uses
 its own tree-sitter grammar; “C-like” describes shared extraction logic, not a
 regex or text-based fallback. Grammar coverage is not the same thing as equal
 language-specific semantic maturity; the former is broad, the latter is
@@ -197,7 +198,7 @@ the git path. A 100-PR corpus with manual labels is the next evaluation step.
 5. A content-addressed cache keyed by blob OID and extractor version.
 6. GitHub Action and MCP packaging.
 7. Additional languages and deeper language-specific semantics after the current
-   eleven-language core is stable.
+   fourteen-language core is stable.
 
 ## 11. Risks
 

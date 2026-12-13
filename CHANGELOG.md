@@ -4,7 +4,7 @@
 
 Initial public release.
 
-- semantic diff for TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift;
+- semantic diff for TypeScript/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash;
 - rename, move, modify, add and remove at symbol level;
 - cross-file moves, file-move collapse and rename propagation;
 - git-native ranges, staged index and worktree comparison;

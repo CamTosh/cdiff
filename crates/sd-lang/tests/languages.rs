@@ -523,3 +523,45 @@ fn c_macros_do_not_hide_normal_functions() {
         unit.symbols
     );
 }
+
+#[test]
+fn ruby_modules_and_singleton_methods() {
+    let unit = sd_lang::parse(
+        Language::Ruby,
+        "repo.rb",
+        "module Repo\n  def self.find(id)\n    id\n  end\nend\n",
+    );
+    assert!(
+        unit.symbols
+            .iter()
+            .any(|symbol| symbol.kind == sd_core::model::SymbolKind::Module
+                && symbol.qualified_name == "Repo"),
+        "{:?}",
+        unit.symbols
+    );
+    assert!(
+        unit.symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "Repo.find"),
+        "{:?}",
+        unit.symbols
+    );
+}
+
+#[test]
+fn javascript_arrow_function_rename() {
+    let old = sd_lang::parse(
+        Language::JavaScript,
+        "api.js",
+        "export const fetch = (id) => id;",
+    );
+    let new = sd_lang::parse(
+        Language::JavaScript,
+        "api.js",
+        "export const get = (id) => id;",
+    );
+    let result = diff_units(&old, &new, &Options::default());
+    assert_eq!(result.changes.len(), 1, "{:?}", result.changes);
+    assert_eq!(result.changes[0].kind, ChangeType::Rename);
+    assert_eq!(result.changes[0].name, "get");
+}

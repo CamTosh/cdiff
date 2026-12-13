@@ -40,6 +40,7 @@
         "language": {
           "enum": [
             "typescript",
+            "javascript",
             "tsx",
             "python",
             "go",
@@ -50,7 +51,9 @@
             "zig",
             "java",
             "csharp",
-            "swift"
+            "swift",
+            "ruby",
+            "bash"
           ],
           "description": "Language of both inline snippets."
         },

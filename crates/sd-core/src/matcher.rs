@@ -363,6 +363,7 @@ fn match_exact_body(
                 | SymbolKind::Struct
                 | SymbolKind::Enum
                 | SymbolKind::TypeAlias
+                | SymbolKind::Module
         ) {
             1
         } else {
@@ -684,7 +685,11 @@ fn build_parent_move_map(
         let new_sym = &new[pair.new_idx];
         if matches!(
             old_sym.kind,
-            SymbolKind::Class | SymbolKind::Struct | SymbolKind::Interface | SymbolKind::TypeAlias
+            SymbolKind::Class
+                | SymbolKind::Struct
+                | SymbolKind::Interface
+                | SymbolKind::TypeAlias
+                | SymbolKind::Module
         ) && old_sym.kind == new_sym.kind
             && (old_sym.file != new_sym.file
                 || old_sym.parent != new_sym.parent

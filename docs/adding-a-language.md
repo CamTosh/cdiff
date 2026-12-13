@@ -245,7 +245,7 @@ change is missing, fix the extractor; do not weaken the expectation.
 Update the deliberate counts in:
 
 - [`crates/sd-lang/tests/fixtures.rs`](../crates/sd-lang/tests/fixtures.rs)
-  (`24` cases, `12` languages);
+  (`30` cases, `15` languages);
 - [`fixtures/languages/README.md`](../fixtures/languages/README.md).
 
 ## 10. Add matrix cases
