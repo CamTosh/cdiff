@@ -31,6 +31,26 @@ fn actual_changes(changes: &[sd_core::schema::Change]) -> Vec<(String, String)> 
         .collect()
 }
 
+fn collect_fixture_files(root: &Path, current: &Path, files: &mut Vec<String>) {
+    for entry in std::fs::read_dir(current).expect("read fixture directory") {
+        let path = entry.expect("fixture entry").path();
+        if path.is_dir() {
+            collect_fixture_files(root, &path, files);
+            continue;
+        }
+        let name = path.file_name().and_then(|name| name.to_str());
+        if matches!(name, Some("manifest.json" | "README.md")) {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .expect("fixture below root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push(relative);
+    }
+}
+
 #[test]
 fn fixture_corpus_matches_expected_changes() {
     let root = fixture_root();
@@ -74,4 +94,30 @@ fn fixture_corpus_matches_expected_changes() {
             result.changes
         );
     }
+}
+
+#[test]
+fn every_fixture_file_is_referenced_by_the_manifest() {
+    let root = fixture_root();
+    let manifest = std::fs::read_to_string(root.join("manifest.json")).expect("manifest");
+    let cases: Vec<Value> = serde_json::from_str(&manifest).expect("valid manifest");
+
+    let mut referenced = std::collections::BTreeSet::new();
+    for case in &cases {
+        referenced.insert(case["old"].as_str().expect("old path").to_string());
+        referenced.insert(case["new"].as_str().expect("new path").to_string());
+    }
+
+    let mut files = Vec::new();
+    collect_fixture_files(&root, &root, &mut files);
+
+    let mut orphans: Vec<&String> = files
+        .iter()
+        .filter(|file| !referenced.contains(*file))
+        .collect();
+    orphans.sort();
+    assert!(
+        orphans.is_empty(),
+        "fixture files missing from manifest.json: {orphans:?}"
+    );
 }

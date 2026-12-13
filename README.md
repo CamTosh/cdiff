@@ -111,8 +111,8 @@ cdiff main...HEAD
 
 # Compare two files
 cdiff \
-  --old fixtures/ts/rename_old.ts \
-  --new fixtures/ts/rename_new.ts \
+  --old bench/fixtures/ts/rename_old.ts \
+  --new bench/fixtures/ts/rename_new.ts \
   --language typescript
 
 # Compact output for an agent

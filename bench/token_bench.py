@@ -20,9 +20,9 @@ CASES = [
         [
             "diff",
             "--old",
-            "fixtures/ts/rename_old.ts",
+            "bench/fixtures/ts/rename_old.ts",
             "--new",
-            "fixtures/ts/rename_new.ts",
+            "bench/fixtures/ts/rename_new.ts",
             "--language",
             "typescript",
         ],
@@ -32,9 +32,9 @@ CASES = [
         [
             "diff",
             "--old",
-            "fixtures/ts/large_old.ts",
+            "bench/fixtures/ts/large_old.ts",
             "--new",
-            "fixtures/ts/large_new.ts",
+            "bench/fixtures/ts/large_new.ts",
             "--language",
             "typescript",
         ],

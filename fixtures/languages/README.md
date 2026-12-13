@@ -13,6 +13,10 @@ property.
 `manifest.json` is the source of truth. Every entry lists the language, case,
 paths and expected `(change type, name)` pairs.
 
+Benchmark-only inputs (large files, format-only and rename pairs used for
+timing) live in [`bench/fixtures/`](../../bench/fixtures); they carry no
+assertions and are not part of this corpus.
+
 The end-to-end onboarding checklist is in
 [`docs/adding-a-language.md`](../../docs/adding-a-language.md).
 
