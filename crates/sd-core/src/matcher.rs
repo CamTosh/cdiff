@@ -364,7 +364,7 @@ fn match_exact_body(
                 | SymbolKind::Enum
                 | SymbolKind::TypeAlias
         ) {
-            2
+            1
         } else {
             6
         };
