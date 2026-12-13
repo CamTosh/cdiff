@@ -1618,7 +1618,6 @@ fn confidence_for(pair: &Pair, old: &Symbol, new: &Symbol) -> f64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn build_change(
     kind: ChangeType,
     old: &Symbol,
