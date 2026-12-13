@@ -32,6 +32,8 @@ jobs:
         run: ./scripts/check-boundaries.sh
       - name: Release build
         run: cargo build --release --workspace
+      - name: Language smoke benchmark
+        run: python3 bench/language_bench.py --check
 
   msrv:
     name: MSRV 1.87

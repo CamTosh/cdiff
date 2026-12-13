@@ -1,3 +1,8 @@
+//! Shared extraction logic for languages whose declarations map cleanly onto a
+//! C-like shape. Every language here is still parsed by its own tree-sitter
+//! grammar (`tree_sitter_c`, `tree_sitter_cpp`, `tree_sitter_rust`, ...); this
+//! module only shares traversal and symbol-building rules.
+
 use std::collections::{HashMap, HashSet};
 
 use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, Token};

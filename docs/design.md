@@ -89,9 +89,11 @@ The boundaries are enforced by `scripts/check-boundaries.sh`. Frontends must
 not parse source or run git; `sd-engine` must not know about clap, axum or MCP.
 
 TypeScript, Python and Go have dedicated adapters. Rust, PHP, C, C++, Zig, Java,
-C# and Swift share a conservative C-like adapter. Grammar coverage is not the
-same thing as equal language-specific semantic maturity; the former is broad,
-the latter is deliberately incremental.
+C# and Swift share a conservative C-like adapter. Every one of them still uses
+its own tree-sitter grammar; “C-like” describes shared extraction logic, not a
+regex or text-based fallback. Grammar coverage is not the same thing as equal
+language-specific semantic maturity; the former is broad, the latter is
+deliberately incremental.
 
 ## 5. Semantic model
 

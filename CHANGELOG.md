@@ -14,4 +14,6 @@ Initial public release.
 - parallel parsing with rayon;
 - single-commit SHA metadata;
 - evidence-based risk and change counts;
-- ambiguous-match flagging and `--public-only` filtering.
+- ambiguous-match flagging and `--public-only` filtering;
+- per-language rename/modify/add/remove/format/type/move matrix tests;
+- per-language release smoke benchmark in CI.
