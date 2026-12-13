@@ -23,10 +23,7 @@ impl TokenOptions {
 }
 
 pub fn collect_tokens(node: Node<'_>, source: &str, options: &TokenOptions) -> Vec<Token> {
-    let mut out = Vec::new();
-    collect_into(node, source, options, None, &mut out);
-    strip_trailing_commas(&mut out);
-    out
+    collect_tokens_with_local_hook(node, source, options, &mut HashMap::new(), |_, _| {})
 }
 
 pub fn collect_tokens_with_local_hook<F>(
@@ -50,18 +47,6 @@ pub fn insert_bindings(locals: &mut HashMap<String, String>, names: Vec<String>)
         let next = locals.len();
         locals.entry(name).or_insert_with(|| format!("$v{next}"));
     }
-}
-
-/// Compatibility wrapper for languages that still collect locals in a
-/// separate pass. Prefer `collect_tokens_with_local_hook` for new code.
-pub fn collect_tokens_with_locals(
-    node: Node<'_>,
-    source: &str,
-    options: &TokenOptions,
-    locals: &HashMap<String, String>,
-) -> Vec<Token> {
-    let mut locals = locals.clone();
-    collect_tokens_with_local_hook(node, source, options, &mut locals, |_, _| {})
 }
 
 fn collect_into_with_hook<F>(
@@ -130,55 +115,6 @@ fn strip_trailing_commas(tokens: &mut Vec<Token>) {
         out.push(token.clone());
     }
     *tokens = out;
-}
-
-fn collect_into(
-    node: Node<'_>,
-    source: &str,
-    options: &TokenOptions,
-    locals: Option<&HashMap<String, String>>,
-    out: &mut Vec<Token>,
-) {
-    let kind = node.kind();
-    if is_comment(kind) || options.skip_kinds.contains(&kind) {
-        return;
-    }
-
-    if is_atomic(kind) {
-        if let Some(text) = atomic_text(kind, node, source) {
-            out.push(Token::new(kind, text, is_ident_kind(kind)));
-        }
-        return;
-    }
-
-    if node.child_count() == 0 {
-        if let Ok(text) = node.utf8_text(source.as_bytes()) {
-            let text = text.trim();
-            if !text.is_empty() {
-                let text = if options.replace_identifiers && kind == "identifier" {
-                    "$param".to_string()
-                } else if let Some(locals) = locals {
-                    if kind == "identifier" && !is_non_binding_identifier(node) {
-                        locals
-                            .get(text)
-                            .cloned()
-                            .unwrap_or_else(|| text.to_string())
-                    } else {
-                        text.to_string()
-                    }
-                } else {
-                    text.to_string()
-                };
-                out.push(Token::new(kind, text, is_ident_kind(kind)));
-            }
-        }
-        return;
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_into(child, source, options, locals, out);
-    }
 }
 
 fn is_non_binding_identifier(node: Node<'_>) -> bool {

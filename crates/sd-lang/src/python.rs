@@ -5,7 +5,7 @@ use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, Token
 use tree_sitter::{Node, Parser};
 
 use crate::common::{
-    collect_tokens, collect_tokens_with_locals, field_text, is_public_python, make_symbol,
+    collect_tokens, collect_tokens_with_local_hook, field_text, is_public_python, make_symbol,
     node_text, range, SymbolParts, TokenOptions,
 };
 
@@ -119,7 +119,15 @@ fn extract_function(
     let locals = local_names(node, source);
     let body_tokens = node
         .child_by_field_name("body")
-        .map(|n| collect_tokens_with_locals(n, source, &TokenOptions::NONE, &locals))
+        .map(|n| {
+            collect_tokens_with_local_hook(
+                n,
+                source,
+                &TokenOptions::NONE,
+                &mut locals.clone(),
+                |_, _| {},
+            )
+        })
         .unwrap_or_default();
     let signature_text = function_signature_text(&name, node, decorators, source);
     Some(make_symbol(SymbolParts {

@@ -5,8 +5,8 @@ use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, Token
 use tree_sitter::{Node, Parser};
 
 use crate::common::{
-    collect_tokens, collect_tokens_with_local_hook, collect_tokens_with_locals, field_text,
-    insert_bindings, is_public_go, make_symbol, node_text, range, SymbolParts, TokenOptions,
+    collect_tokens, collect_tokens_with_local_hook, field_text, insert_bindings, is_public_go,
+    make_symbol, node_text, range, SymbolParts, TokenOptions,
 };
 
 pub fn parse(path: &str, source: &str) -> FileUnit {
@@ -96,7 +96,15 @@ fn extract_function(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> 
     let locals = local_names(node, source);
     let body_tokens = node
         .child_by_field_name("body")
-        .map(|n| collect_tokens_with_locals(n, source, &TokenOptions::NONE, &locals))
+        .map(|n| {
+            collect_tokens_with_local_hook(
+                n,
+                source,
+                &TokenOptions::NONE,
+                &mut locals.clone(),
+                |_, _| {},
+            )
+        })
         .unwrap_or_default();
     let signature_text = function_signature_text(&name, node, source, None);
     Some(make_symbol(SymbolParts {
@@ -124,7 +132,15 @@ fn extract_method(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
     let locals = local_names(node, source);
     let body_tokens = node
         .child_by_field_name("body")
-        .map(|n| collect_tokens_with_locals(n, source, &TokenOptions::NONE, &locals))
+        .map(|n| {
+            collect_tokens_with_local_hook(
+                n,
+                source,
+                &TokenOptions::NONE,
+                &mut locals.clone(),
+                |_, _| {},
+            )
+        })
         .unwrap_or_default();
     let receiver_text = field_text(node, "receiver", source);
     let signature_text = function_signature_text(&name, node, source, receiver_text);
