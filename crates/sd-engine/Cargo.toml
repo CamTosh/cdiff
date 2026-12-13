@@ -3,9 +3,10 @@ name = "sd-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
 description = "Shared orchestration engine for cdiff"
 repository.workspace = true
-homepage.workspace = true
 keywords = ['diff', 'semantic', 'git', 'developer-tools']
 categories = ['development-tools']
 

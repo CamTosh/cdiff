@@ -3,9 +3,10 @@ name = "cdiff-mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
 description = "MCP stdio server for cdiff"
 repository.workspace = true
-homepage.workspace = true
 keywords = ['diff', 'semantic', 'mcp', 'ai', 'developer-tools']
 categories = ['development-tools']
 
