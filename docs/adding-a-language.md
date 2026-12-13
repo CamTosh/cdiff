@@ -62,33 +62,26 @@ Do not add a parser dependency to `sd-core`, `sd-cli`, `sd-http` or `sd-mcp`.
 
 Edit [`crates/sd-core/src/model.rs`](../crates/sd-core/src/model.rs):
 
-1. Add the enum variant.
-2. Add `as_str()`.
-3. Add the extension mapping in `from_extension()`.
-4. Add aliases in `FromStr`.
-5. Update the `FromStr` error message.
+1. Add one line to the `languages!` list; the enum, `Language::ALL` and
+   `as_str()` are generated from it.
+2. Add the extension mapping in `from_extension()`.
+3. Add aliases in `FromStr`.
+4. Update the `FromStr` error message.
 
 ```rust
-pub enum Language {
+languages! {
     // ...
-    Kotlin,
+    Kotlin => "kotlin",
 }
+```
 
-impl Language {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            // ...
-            Language::Kotlin => "kotlin",
-        }
-    }
-
-    pub fn from_extension(path: &str) -> Option<Self> {
+```rust
+pub fn from_extension(path: &str) -> Option<Self> {
+    // ...
+    if path.ends_with(".kt") || path.ends_with(".kts") {
+        Some(Language::Kotlin)
+    } else {
         // ...
-        if path.ends_with(".kt") || path.ends_with(".kts") {
-            Some(Language::Kotlin)
-        } else {
-            // ...
-        }
     }
 }
 ```
@@ -180,6 +173,8 @@ Run:
 ```bash
 ./scripts/validate-schema.sh
 ```
+
+CI also runs this script, so a schema/example mismatch blocks the pull request.
 
 ## 7. Update CLI, HTTP and MCP language lists
 
@@ -324,12 +319,13 @@ Then the release build:
 cargo build --release --workspace
 ```
 
-CI runs the same checks on Linux and macOS, plus the Rust 1.87 MSRV check.
+CI runs the same checks on Linux, macOS and Windows, plus the Rust 1.87 MSRV
+check and the JSON schema validation job.
 
 ## 14. Review checklist
 
 - [ ] grammar added to workspace and `sd-lang`;
-- [ ] `Language` variant, extension, aliases and error text;
+- [ ] `Language` variant added to the `languages!` list, extension, aliases and error text;
 - [ ] parser dispatch;
 - [ ] extraction/classification/public rules;
 - [ ] default virtual path;

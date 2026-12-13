@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- inline comparison (`--old/--new`, `POST /v1/diff`, `diff_files`) reports each
+  side's own path and can detect a file rename; `path` is still accepted as an
+  alias for the new `old_path` field;
+- a symbol renamed inside a moved or renamed file is reported as `rename`
+  instead of being collapsed into the file change;
+- `Language::ALL` and coverage tests fail when a language is missing a parser or
+  a fixture case;
+- CI validates the JSON schemas and tests on Windows, with locked builds.
+
 ## 0.1.0
 
 Initial public release.
