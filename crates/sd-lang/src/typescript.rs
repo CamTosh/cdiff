@@ -15,6 +15,9 @@ const CLASS_BODY_SKIP: &[&str] = &[
     "method_signature",
     "class_declaration",
     "class",
+    "public_field_definition",
+    "property_signature",
+    "field_definition",
 ];
 
 pub fn parse(path: &str, source: &str, tsx: bool) -> FileUnit {
@@ -111,7 +114,9 @@ fn walk_top_level(
         }
         "interface_declaration" => {
             if let Some(symbol) = extract_interface(node, source, file, parent, exported) {
+                let qualified_name = symbol.qualified_name.clone();
                 out.push(symbol);
+                extract_type_fields(node, source, file, &qualified_name, exported, out);
             }
         }
         "type_alias_declaration" => {
@@ -261,6 +266,14 @@ fn extract_class(
                 {
                     out.push(method);
                 }
+            } else if matches!(
+                child.kind(),
+                "public_field_definition" | "property_signature" | "field_definition"
+            ) {
+                if let Some(field) = extract_field(child, source, file, &qualified_name, is_public)
+                {
+                    out.push(field);
+                }
             }
         }
     }
@@ -284,6 +297,70 @@ fn extract_method(
     let is_public = class_public && !has_private_modifier(node, &name, source);
     Some(make_symbol(SymbolParts {
         kind: SymbolKind::Method,
+        name,
+        qualified_name,
+        parent: Some(class_name.to_string()),
+        file: file.to_string(),
+        range: range(node),
+        signature_text,
+        signature_tokens,
+        body_tokens,
+        is_public,
+    }))
+}
+
+fn extract_type_fields(
+    node: Node<'_>,
+    source: &str,
+    file: &str,
+    parent: &str,
+    exported: bool,
+    out: &mut Vec<Symbol>,
+) {
+    let Some(body) = node.child_by_field_name("body") else {
+        return;
+    };
+    let public = exported && is_public_ts(node, parent.rsplit('.').next().unwrap_or(parent));
+    let mut cursor = body.walk();
+    for child in body.children(&mut cursor) {
+        if matches!(
+            child.kind(),
+            "public_field_definition" | "property_signature" | "field_definition"
+        ) {
+            if let Some(field) = extract_field(child, source, file, parent, public) {
+                out.push(field);
+            }
+        }
+    }
+}
+
+fn extract_field(
+    node: Node<'_>,
+    source: &str,
+    file: &str,
+    class_name: &str,
+    class_public: bool,
+) -> Option<Symbol> {
+    let name = field_text(node, "name", source)
+        .or_else(|| field_text(node, "property", source))?
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let qualified_name = format!("{class_name}.{name}");
+    let signature_tokens = collect_tokens(node, source, &TokenOptions::NONE);
+    let mut body_tokens: Vec<Token> = signature_tokens
+        .iter()
+        .filter(|token| token.text.as_ref() != name)
+        .cloned()
+        .collect();
+    while body_tokens.len() < 6 {
+        body_tokens.push(Token::new("field", "field", false));
+    }
+    let signature_text = node_text(node, source);
+    let is_public = class_public && !has_private_modifier(node, &name, source);
+    Some(make_symbol(SymbolParts {
+        kind: SymbolKind::Field,
         name,
         qualified_name,
         parent: Some(class_name.to_string()),

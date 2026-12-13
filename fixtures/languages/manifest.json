@@ -451,5 +451,149 @@
     "old": "bash/format/old.sh",
     "new": "bash/format/new.sh",
     "expected": []
+  },
+  {
+    "language": "typescript",
+    "case": "fields",
+    "old": "typescript/fields/old.ts",
+    "new": "typescript/fields/new.ts",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "javascript",
+    "case": "fields",
+    "old": "javascript/fields/old.js",
+    "new": "javascript/fields/new.js",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "python",
+    "case": "fields",
+    "old": "python/fields/old.py",
+    "new": "python/fields/new.py",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "go",
+    "case": "fields",
+    "old": "go/fields/old.go",
+    "new": "go/fields/new.go",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "Key"
+      }
+    ]
+  },
+  {
+    "language": "rust",
+    "case": "fields",
+    "old": "rust/fields/old.rs",
+    "new": "rust/fields/new.rs",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "c",
+    "case": "fields",
+    "old": "c/fields/old.c",
+    "new": "c/fields/new.c",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "cpp",
+    "case": "fields",
+    "old": "cpp/fields/old.cpp",
+    "new": "cpp/fields/new.cpp",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "zig",
+    "case": "fields",
+    "old": "zig/fields/old.zig",
+    "new": "zig/fields/new.zig",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "java",
+    "case": "fields",
+    "old": "java/fields/old.java",
+    "new": "java/fields/new.java",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "csharp",
+    "case": "fields",
+    "old": "csharp/fields/old.cs",
+    "new": "csharp/fields/new.cs",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "php",
+    "case": "fields",
+    "old": "php/fields/old.php",
+    "new": "php/fields/new.php",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
+  },
+  {
+    "language": "swift",
+    "case": "fields",
+    "old": "swift/fields/old.swift",
+    "new": "swift/fields/new.swift",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "key"
+      }
+    ]
   }
 ]

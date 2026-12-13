@@ -36,7 +36,7 @@ fn fixture_corpus_matches_expected_changes() {
     let root = fixture_root();
     let manifest = std::fs::read_to_string(root.join("manifest.json")).expect("manifest");
     let cases: Vec<Value> = serde_json::from_str(&manifest).expect("valid manifest");
-    assert_eq!(cases.len(), 30, "expected 30 fixture cases");
+    assert_eq!(cases.len(), 42, "expected 42 fixture cases");
 
     let mut languages = std::collections::BTreeSet::new();
     for case in &cases {

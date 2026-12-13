@@ -13,6 +13,7 @@ const CLASS_BODY_SKIP: &[&str] = &[
     "function_definition",
     "decorated_definition",
     "class_definition",
+    "expression_statement",
 ];
 
 pub fn parse(path: &str, source: &str) -> FileUnit {
@@ -209,10 +210,56 @@ fn extract_class(
                         }
                     }
                 }
+                "expression_statement" => {
+                    if let Some(field) = extract_class_field(child, source, file, &qualified_name) {
+                        out.push(field);
+                    }
+                }
                 _ => {}
             }
         }
     }
+}
+
+fn extract_class_field(
+    node: Node<'_>,
+    source: &str,
+    file: &str,
+    class_name: &str,
+) -> Option<Symbol> {
+    let assignment = node
+        .named_child(0)
+        .filter(|child| child.kind() == "assignment")?;
+    let left = assignment.child_by_field_name("left")?;
+    if left.kind() != "identifier" {
+        return None;
+    }
+    let name = node_text(left, source);
+    if name.is_empty() {
+        return None;
+    }
+    let qualified_name = format!("{class_name}.{name}");
+    let signature_tokens = collect_tokens(assignment, source, &TokenOptions::NONE);
+    let mut body_tokens: Vec<Token> = signature_tokens
+        .iter()
+        .filter(|token| token.text.as_ref() != name)
+        .cloned()
+        .collect();
+    while body_tokens.len() < 6 {
+        body_tokens.push(Token::new("field", "field", false));
+    }
+    Some(make_symbol(SymbolParts {
+        kind: SymbolKind::Field,
+        name: name.clone(),
+        qualified_name,
+        parent: Some(class_name.to_string()),
+        file: file.to_string(),
+        range: range(node),
+        signature_text: node_text(assignment, source),
+        signature_tokens,
+        body_tokens,
+        is_public: !name.starts_with('_'),
+    }))
 }
 
 fn signature_tokens(node: Node<'_>, decorators: &[Node<'_>], source: &str) -> Vec<Token> {

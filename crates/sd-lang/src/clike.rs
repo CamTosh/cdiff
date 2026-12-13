@@ -256,10 +256,12 @@ fn classify(
             "enum_item" => Some(SymbolKind::Enum),
             "trait_item" => Some(SymbolKind::Interface),
             "type_item" => Some(SymbolKind::TypeAlias),
+            "field_declaration" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::C => match kind {
             "function_definition" => Some(SymbolKind::Function),
+            "field_declaration" if parent_is_type => Some(SymbolKind::Field),
             "struct_specifier" | "union_specifier"
                 if node.child_by_field_name("body").is_some() =>
             {
@@ -298,6 +300,7 @@ fn classify(
             "field_declaration" if parent_is_type && is_cpp_method(node) => {
                 Some(SymbolKind::Method)
             }
+            "field_declaration" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::Java => match kind {
@@ -307,6 +310,7 @@ fn classify(
             "method_declaration"
             | "constructor_declaration"
             | "compact_constructor_declaration" => Some(SymbolKind::Method),
+            "field_declaration" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::CSharp => match kind {
@@ -319,6 +323,9 @@ fn classify(
             | "destructor_declaration"
             | "local_function_statement" => Some(SymbolKind::Method),
             "delegate_declaration" => Some(SymbolKind::TypeAlias),
+            "field_declaration" | "property_declaration" if parent_is_type => {
+                Some(SymbolKind::Field)
+            }
             _ => None,
         },
         Language::Php => match kind {
@@ -327,6 +334,7 @@ fn classify(
             "enum_declaration" => Some(SymbolKind::Enum),
             "function_definition" => Some(SymbolKind::Function),
             "method_declaration" => Some(SymbolKind::Method),
+            "property_declaration" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::Swift => match kind {
@@ -346,6 +354,7 @@ fn classify(
             "init_declaration" | "subscript_declaration" | "protocol_function_declaration" => {
                 Some(SymbolKind::Method)
             }
+            "property_declaration" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::Zig => match kind {
@@ -354,6 +363,7 @@ fn classify(
             } else {
                 SymbolKind::Function
             }),
+            "container_field" if parent_is_type => Some(SymbolKind::Field),
             _ => None,
         },
         Language::Ruby => match kind {
@@ -419,6 +429,8 @@ fn extract_symbol(
             Some(body) => collect_body_tokens(body, source, &params.names),
             None => signature_body_fingerprint(&signature_tokens, &name),
         }
+    } else if kind == SymbolKind::Field {
+        signature_body_fingerprint(&signature_tokens, &name)
     } else {
         body.map(|n| collect_type_body_tokens(language, n, source))
             .unwrap_or_else(|| {
@@ -475,6 +487,18 @@ fn declaration_name(
         let text = declarator_text(declarator, source)?;
         return Some(split_qualified(&text));
     }
+    if language == Language::Java && node.kind() == "field_declaration" {
+        let declarator = node.child_by_field_name("declarator")?;
+        return Some((declarator_text(declarator, source)?, None));
+    }
+    if language == Language::CSharp && node.kind() == "field_declaration" {
+        let name = find_descendant(node, "variable_declarator", source)?;
+        return Some((name, None));
+    }
+    if language == Language::Php && node.kind() == "property_declaration" {
+        let name = find_descendant(node, "property_element", source)?;
+        return Some((name.trim_start_matches('$').to_string(), None));
+    }
     field_text(node, "name", source).map(split_qualified)
 }
 
@@ -501,6 +525,9 @@ fn declarator_text(node: Node<'_>, source: &str) -> Option<String> {
     ) {
         return Some(node_text(node, source));
     }
+    if let Some(name) = node.child_by_field_name("name") {
+        return Some(node_text(name, source));
+    }
     if let Some(declarator) = node.child_by_field_name("declarator") {
         if let Some(name) = declarator_text(declarator, source) {
             return Some(name);
@@ -510,6 +537,30 @@ fn declarator_text(node: Node<'_>, source: &str) -> Option<String> {
     for child in node.children(&mut cursor) {
         if let Some(name) = declarator_text(child, source) {
             return Some(name);
+        }
+    }
+    None
+}
+
+fn find_descendant(node: Node<'_>, kind: &str, source: &str) -> Option<String> {
+    if node.kind() == kind {
+        if let Some(name) = node.child_by_field_name("name") {
+            let text = node_text(name, source);
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+        if let Ok(text) = node.utf8_text(source.as_bytes()) {
+            let text = text.trim();
+            if !text.is_empty() {
+                return Some(text.to_string());
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if let Some(found) = find_descendant(child, kind, source) {
+            return Some(found);
         }
     }
     None

@@ -76,7 +76,9 @@ fn walk_top_level(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol
             for child in named_children(node) {
                 if matches!(child.kind(), "type_spec" | "type_alias") {
                     if let Some(symbol) = extract_type(child, source, file) {
+                        let parent = symbol.qualified_name.clone();
                         out.push(symbol);
+                        extract_fields(child, source, file, &parent, out);
                     }
                 }
             }
@@ -149,9 +151,7 @@ fn extract_type(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
         _ => SymbolKind::TypeAlias,
     };
     let signature_tokens = signature_tokens(node, source, false);
-    let body_tokens = ty
-        .map(|n| collect_tokens(n, source, &TokenOptions::NONE))
-        .unwrap_or_default();
+    let body_tokens = vec![Token::new("type", "type", false)];
     let type_params = field_text(node, "type_parameters", source).unwrap_or("");
     let kind_word = match kind {
         SymbolKind::Struct => "struct",
@@ -170,6 +170,56 @@ fn extract_type(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
         body_tokens,
         is_public: is_public_go(&name),
     }))
+}
+
+fn extract_fields(
+    type_spec: Node<'_>,
+    source: &str,
+    file: &str,
+    parent: &str,
+    out: &mut Vec<Symbol>,
+) {
+    let Some(ty) = type_spec.child_by_field_name("type") else {
+        return;
+    };
+    if ty.kind() != "struct_type" {
+        return;
+    }
+    let mut type_cursor = ty.walk();
+    let Some(fields) = ty
+        .children(&mut type_cursor)
+        .find(|child| child.kind() == "field_declaration_list")
+    else {
+        return;
+    };
+    let mut cursor = fields.walk();
+    for field in fields.children(&mut cursor) {
+        if field.kind() != "field_declaration" {
+            continue;
+        }
+        let Some(name) = field_text(field, "name", source) else {
+            continue;
+        };
+        let name = name.to_string();
+        let qualified_name = format!("{parent}.{name}");
+        let mut signature_tokens = Vec::new();
+        if let Some(field_type) = field.child_by_field_name("type") {
+            signature_tokens.extend(collect_tokens(field_type, source, &TokenOptions::NONE));
+        }
+        let body_tokens = vec![Token::new("field", "go", false)];
+        out.push(make_symbol(SymbolParts {
+            kind: SymbolKind::Field,
+            name: name.clone(),
+            qualified_name,
+            parent: Some(parent.to_string()),
+            file: file.to_string(),
+            range: range(field),
+            signature_text: node_text(field, source),
+            signature_tokens,
+            body_tokens,
+            is_public: is_public_go(&name),
+        }));
+    }
 }
 
 fn extract_values(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol>) {
