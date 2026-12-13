@@ -1,0 +1,1255 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-13",
+  "description": "Labelled real-PR corpus: before/after bytes vendored from merged GitHub pull requests, labels written by reading the PR patches and both sides of every vendored file. See README.md for provenance, conventions and measured metrics. sha256 is of the vendored bytes; blob_sha is the GitHub git blob SHA-1 recorded from the PR's diff index lines and re-verified locally with git hash-object.",
+  "baseline": {
+    "status": "measured",
+    "measured_at": "2026-12-13",
+    "binary": "target/release/cdiff (schema_version 1.1, container_changes enabled)",
+    "engine_schema_version": "1.1",
+    "container_support": true,
+    "symbols": {
+      "tp": 45,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.9783,
+      "f1": 0.989
+    },
+    "containers": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "overall": {
+      "tp": 55,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.9821,
+      "f1": 0.991
+    },
+    "corpus": {
+      "prs": 13,
+      "file_pairs": 19,
+      "languages": [
+        "cpp",
+        "csharp",
+        "go",
+        "javascript",
+        "php",
+        "python",
+        "ruby",
+        "rust",
+        "typescript"
+      ],
+      "symbol_labels": 46,
+      "container_labels": 10
+    },
+    "per_case": [
+      {
+        "id": "rust-just-3792",
+        "symbols": {
+          "tp": 7,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      {
+        "id": "rust-just-3502",
+        "symbols": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "php-composer-semver-186",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "python-pypa-build-1318",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "js-chalk-642",
+        "symbols": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "csharp-newtonsoft-3132",
+        "symbols": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      {
+        "id": "go-pflag-550",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "ruby-rubocop-16612",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "cpp-gsl-1280",
+        "symbols": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "ts-tsyringe-252",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      {
+        "id": "cpp-gsl-1201",
+        "symbols": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.6667,
+          "f1": 0.8
+        },
+        "containers": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      {
+        "id": "rust-fd-903",
+        "symbols": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      {
+        "id": "rust-fd-2173",
+        "symbols": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "containers": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      }
+    ],
+    "note": "Measured by `python3 bench/pr_corpus.py --json` on the release build. The single FN is cpp-gsl-1201, whose C++20 header is parse-degraded and loses one overload. Re-run after engine changes; CI runs --check (corpus validity + engine errors), not a metric gate."
+  },
+  "cases": [
+    {
+      "id": "rust-just-3792",
+      "repo": "casey/just",
+      "pr": 3792,
+      "title": "Remove lifetime from `Token`",
+      "url": "https://github.com/casey/just/pull/3792",
+      "base_sha": "c3070cec75f12ae6acc63a371bbccddd7b739fdd",
+      "head_sha": "4acad19ac4e94b735e9c6cbf7b8d75fa76dc4025",
+      "license": "CC0-1.0",
+      "notes": "Compile-time-only refactor: removes the `'src` lifetime and its propagation through the source model. The PR is large; the two smallest files are vendored. head_sha is the squash-merge commit on master (its tree equals the PR head tree). Container labels use name = the impl's self type; origin records inherent vs the implemented trait.",
+      "files": [
+        {
+          "old_path": "src/alias.rs",
+          "new_path": "src/alias.rs",
+          "old_file": "files/rust-just-3792/alias.rs.old",
+          "new_file": "files/rust-just-3792/alias.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "7cc1fc6883b7112d6984b700791455ae390c0100ac72b897be56f743f72fdb8d",
+            "new": "484eeab6ad22ad03458bcf285ed9775225d4ce28401eed34d376e7def7f98c3d"
+          },
+          "blob_sha": {
+            "old": "6ee8db2007a3cd478d43e6e04bebbfa9f2c0d951",
+            "new": "3a8b9fced8cf4c9f0db569cdfcffa6b43b594d17"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "Alias",
+                "symbol_kind": "struct",
+                "notes": "struct signature loses `<'src, T = Namepath<'src>>` in favour of `<T = Namepath>`"
+              },
+              {
+                "type": "modify",
+                "name": "attributes",
+                "symbol_kind": "field",
+                "notes": "field type AttributeSet<'src> -> AttributeSet"
+              },
+              {
+                "type": "modify",
+                "name": "name",
+                "symbol_kind": "field",
+                "notes": "field type Name<'src> -> Name"
+              },
+              {
+                "type": "modify",
+                "name": "resolve",
+                "symbol_kind": "method",
+                "notes": "signature Arc<Recipe<'src>> -> Arc<Recipe>, RecipeAlias<'src> -> RecipeAlias"
+              },
+              {
+                "type": "modify",
+                "name": "key",
+                "symbol_kind": "method",
+                "notes": "Keyed::key signature &'src str -> &str"
+              },
+              {
+                "type": "modify",
+                "name": "target",
+                "symbol_kind": "field",
+                "notes": "field attribute `#[serde(bound(serialize = \"T: Keyed<'src>'\"))]` loses the `'src` lifetime; the field type `T` itself is unchanged"
+              }
+            ],
+            "containers": [
+              {
+                "type": "modify",
+                "name": "Alias",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "inherent",
+                  "new": "inherent"
+                },
+                "notes": "impl<'src> Alias<'src> -> impl Alias"
+              },
+              {
+                "type": "modify",
+                "name": "Alias",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "inherent",
+                  "new": "inherent"
+                },
+                "notes": "impl<T> Alias<'_, T> -> impl<T> Alias<T>"
+              },
+              {
+                "type": "modify",
+                "name": "Alias",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "trait Keyed",
+                  "new": "trait Keyed"
+                },
+                "notes": "impl<'src, T> Keyed<'src> for Alias<'src, T> -> impl<T> Keyed for Alias<T>"
+              },
+              {
+                "type": "modify",
+                "name": "Alias",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "trait Display",
+                  "new": "trait Display"
+                },
+                "notes": "impl Display for Alias<'_> -> impl Display for Alias"
+              },
+              {
+                "type": "modify",
+                "name": "RecipeAlias",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "trait Display",
+                  "new": "trait Display"
+                },
+                "notes": "impl Display for RecipeAlias<'_> -> impl Display for RecipeAlias"
+              }
+            ]
+          },
+          "notes": "`is_public` and the four `fmt` methods are textually unchanged; only their impl headers changed, which the container layer explains. The `target` field keeps type T but its serde attribute is reformatted, which is semantic no-op metadata."
+        },
+        {
+          "old_path": "src/assignment.rs",
+          "new_path": "src/assignment.rs",
+          "old_file": "files/rust-just-3792/assignment.rs.old",
+          "new_file": "files/rust-just-3792/assignment.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "28a2d856c99c45777bafa2302b4ea68e416be81fbe0dccdfbb436fcf83591525",
+            "new": "1931faf183f1fd1b68ead07c7ed730e997c72563d6740e5f0baed6fb422bfbf7"
+          },
+          "blob_sha": {
+            "old": "ce1cb9305258a4003d4a15a4c285a08ff3a1a6f0",
+            "new": "8e4dbcb894d26eb1bd7bf8754cb8ff1f66e0bb61"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "Assignment",
+                "symbol_kind": "type",
+                "notes": "type alias loses `'src`: Assignment<'src> -> Assignment"
+              }
+            ],
+            "containers": [
+              {
+                "type": "modify",
+                "name": "Assignment",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "trait Display",
+                  "new": "trait Display"
+                },
+                "notes": "impl Display for Assignment<'_> -> impl Display for Assignment"
+              }
+            ]
+          },
+          "notes": "`Display::fmt` body and signature are unchanged; the impl header changed, hence a container event rather than a symbol event."
+        }
+      ]
+    },
+    {
+      "id": "rust-just-3502",
+      "repo": "casey/just",
+      "pr": 3502,
+      "title": "Rename test helper functions",
+      "url": "https://github.com/casey/just/pull/3502",
+      "base_sha": "efd851c0a71163002f4f6441e892bac3ca9dd684",
+      "head_sha": "7ae4ac6f793fdbf70398bc7e2516955b0b6d903b",
+      "license": "CC0-1.0",
+      "notes": "Pure helper renames plus mechanical call-site updates. `assert_dump` is only reordered within tests/lib.rs, which declaration-order normalisation should not report.",
+      "files": [
+        {
+          "old_path": "tests/lib.rs",
+          "new_path": "tests/lib.rs",
+          "old_file": "files/rust-just-3502/lib.rs.old",
+          "new_file": "files/rust-just-3502/lib.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "266105b5a9ed2560c629d33c3b4e7e4eb41d979f7463917481d0e2c4bfac4dd7",
+            "new": "1bbdb9017aa4e094020dea9d44e7c19aa6b29b4620333fdea016e7653ed8873b"
+          },
+          "blob_sha": {
+            "old": "e56bf272d8d3a12e2de121bddae143e40a55a279",
+            "new": "bda43a33c879ad6c015d244143e3947a8ecd1765"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "rename",
+                "name": "assert_eval",
+                "old_name": "assert_eval_eq",
+                "symbol_kind": "function",
+                "notes": "test helper renamed"
+              },
+              {
+                "type": "rename",
+                "name": "assert_list",
+                "old_name": "assert_list_eq",
+                "symbol_kind": "function",
+                "notes": "test helper renamed"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Only the two helper definitions are renamed; `assert_dump` moves position but not content, so it is not a semantic change."
+        },
+        {
+          "old_path": "tests/assertions.rs",
+          "new_path": "tests/assertions.rs",
+          "old_file": "files/rust-just-3502/assertions.rs.old",
+          "new_file": "files/rust-just-3502/assertions.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "6fa5e284c76bd625cd6257be8f1e1c538d718def4289d7343added49dc9b24eb",
+            "new": "e6fb28cc55f449965b3b7b6b490e98e472df3cffba04d2d4ab15d0b37fa35beb"
+          },
+          "blob_sha": {
+            "old": "2b55a122077031328c7d85118ff7ce4526880995",
+            "new": "daab90b14e6a3aab5b40a33a45761b76aaa398d2"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "assert_evaluates_to_condition_with_lists",
+                "symbol_kind": "function",
+                "notes": "body now calls assert_list"
+              },
+              {
+                "type": "modify",
+                "name": "assert_message_may_be_omitted",
+                "symbol_kind": "function",
+                "notes": "body now calls assert_eval"
+              },
+              {
+                "type": "modify",
+                "name": "assert_without_message_evaluates_to_condition_with_lists",
+                "symbol_kind": "function",
+                "notes": "body now calls assert_list"
+              },
+              {
+                "type": "modify",
+                "name": "assert_empty_string_without_lists",
+                "symbol_kind": "function",
+                "notes": "body now calls assert_eval"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Labels are the textual body edits (mechanical call-site updates for the renamed helpers), not an end-to-end semantic judgement; the rename is explained in the sibling lib.rs pair."
+        }
+      ]
+    },
+    {
+      "id": "php-composer-semver-186",
+      "repo": "composer/semver",
+      "pr": 186,
+      "title": "Avoid concatenated cache keys in CompilingMatcher",
+      "url": "https://github.com/composer/semver/pull/186",
+      "base_sha": "92557807c1eb31e28873a75fc52a33de6e75eded",
+      "head_sha": "346ebc8ca2ddfd06057cd22da3bd4a7be1deaeb4",
+      "license": "MIT",
+      "notes": "Two-sided cache keys become nested arrays; the static property phpstan docblocks also change (comments, not runtime types).",
+      "files": [
+        {
+          "old_path": "src/CompilingMatcher.php",
+          "new_path": "src/CompilingMatcher.php",
+          "old_file": "files/php-composer-semver-186/CompilingMatcher.php.old",
+          "new_file": "files/php-composer-semver-186/CompilingMatcher.php.new",
+          "language": "php",
+          "sha256": {
+            "old": "27f1b421292396860ba79ab42a01a7df1a3d3cc07e160e954d544fbeeb35d072",
+            "new": "3fa18c77174f353c38913e5fae66a8323c1d122324d15da0ba0faa8c1034612d"
+          },
+          "blob_sha": {
+            "old": "aea1d3b95cfa595bbebb1f7f266393de32debddc",
+            "new": "afa9cb35a18d76040a99bf9d952934fbae8bedd2"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "match",
+                "symbol_kind": "method",
+                "notes": "cache keys become $operator/$constraint/version buckets; compiled checker stored by reference; same matching semantics"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "No symbol/container declarations added, removed, renamed or moved; the only declaration-level change is inside match()."
+        },
+        {
+          "old_path": "tests/CompilingMatcherTest.php",
+          "new_path": "tests/CompilingMatcherTest.php",
+          "old_file": "files/php-composer-semver-186/CompilingMatcherTest.php.old",
+          "new_file": "files/php-composer-semver-186/CompilingMatcherTest.php.new",
+          "language": "php",
+          "sha256": {
+            "old": "1c944cf34df8d112621058b513a76c7dc8e4b43836799084e85ef58b2dfef905",
+            "new": "0775d693b02ade53ccb7ebccfef283ba2bf34efec840e80e90772f014dff339d"
+          },
+          "blob_sha": {
+            "old": "dd932a11d148321ce395cd5e3483e36ab31f2cb2",
+            "new": "df985c20ab8b192ad4860221d431b3fefac0afdb"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "add",
+                "name": "testCacheSeparatesOperatorsConstraintsAndVersions",
+                "symbol_kind": "method"
+              },
+              {
+                "type": "add",
+                "name": "testReusesCompiledCheckerAndClearsBothCaches",
+                "symbol_kind": "method"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Two new test methods; existing methods untouched."
+        }
+      ]
+    },
+    {
+      "id": "python-pypa-build-1318",
+      "repo": "pypa/build",
+      "pr": 1318,
+      "title": "chore: handle Pyrefly 1.5 in type checks",
+      "url": "https://github.com/pypa/build/pull/1318",
+      "base_sha": "13b0d28b44eeeb59c3188a4968bec6168b664fd4",
+      "head_sha": "12dc7f0c445b062d505f49a05b8b51f7233fba31",
+      "license": "MIT",
+      "notes": "Type-checking cleanup. tests/conftest.py carries the two textual function-body edits. src/build/util.py rewrites a set literal in `__lazy_modules__`: the value is equivalent but the source tokens change, so it is labelled as a body modify rather than a formatting-only pair (cdiff is token-structural, not an equivalence prover).",
+      "files": [
+        {
+          "old_path": "tests/conftest.py",
+          "new_path": "tests/conftest.py",
+          "old_file": "files/python-pypa-build-1318/conftest.py.old",
+          "new_file": "files/python-pypa-build-1318/conftest.py.new",
+          "language": "python",
+          "sha256": {
+            "old": "1942b23136ba7af43846d0e63e7de1fa30bffa20241df4f2d2ae32bb35282344",
+            "new": "179387b8fc322c80c5dc3e5e1420f03253c44a704ac0f2502e3a4f7ce48e0a5b"
+          },
+          "blob_sha": {
+            "old": "273fb2ea55204b4a496975e3d5334a3d0eb5ca99",
+            "new": "1d7c33d74184a9e2ec81923345dcd850774096a7"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "pytest_collection_modifyitems",
+                "symbol_kind": "function",
+                "notes": "config option reads hoisted into local variables and reused (behaviour-preserving refactor)"
+              },
+              {
+                "type": "modify",
+                "name": "pytest_runtest_call",
+                "symbol_kind": "function",
+                "notes": "local variable gains a type annotation (`wrapped_function: Callable[..., object]`)"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "`_xfail_isolated_strict` only gains a trailing `# pyrefly: ignore[...]` comment and is expected to be a no-op (comment normalisation)."
+        },
+        {
+          "old_path": "src/build/util.py",
+          "new_path": "src/build/util.py",
+          "old_file": "files/python-pypa-build-1318/util.py.old",
+          "new_file": "files/python-pypa-build-1318/util.py.new",
+          "language": "python",
+          "sha256": {
+            "old": "17d793cdae7aef266e7cfc9b5dfb472c95d5c809384af49a28f35d332a27275e",
+            "new": "8e5030849c0dfabe3ce7f75d48bd3328f3422912f6711f0b4b6436d1edcf7d4b"
+          },
+          "blob_sha": {
+            "old": "403a42e1ba3b2d2f2a98214a85031d1e1ea0d3d4",
+            "new": "98c89d554ec2e46deb6886c896f34715003162be"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "__lazy_modules__",
+                "symbol_kind": "var",
+                "notes": "value-equivalent set-literal rewrite; source tokens changed"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Value-equivalent rewrite; cdiff correctly reports a body change. Not a formatting-only case."
+        }
+      ]
+    },
+    {
+      "id": "js-chalk-642",
+      "repo": "chalk/chalk",
+      "pr": 642,
+      "title": "Fix `navigator` not defined `ReferenceError`",
+      "url": "https://github.com/chalk/chalk/pull/642",
+      "base_sha": "fc809b686d5048d56fec3a5d96d1ad57dee193bf",
+      "head_sha": "4ebb62d1ca70c122674558a88932ddf6545fe9ef",
+      "license": "MIT",
+      "notes": "Browser colour-support detection gains a `globalThis` guard. The change is inside a module-level constant initialised by an IIFE, i.e. the constants/globals layer.",
+      "files": [
+        {
+          "old_path": "source/vendor/supports-color/browser.js",
+          "new_path": "source/vendor/supports-color/browser.js",
+          "old_file": "files/js-chalk-642/browser.js.old",
+          "new_file": "files/js-chalk-642/browser.js.new",
+          "language": "javascript",
+          "sha256": {
+            "old": "42ed5cbaa24f7baf29c28cae4debdfbca0c33b9282c079d6851130143605b1fc",
+            "new": "af136d242c06422a0004775bdf11d9e25a05b1ec54a6932315dc016d22d8b440"
+          },
+          "blob_sha": {
+            "old": "9fa6888f10288eb015a7ff67b0cb8f36ce219daa",
+            "new": "fbb6ce0fc9ab91d74c8535a59405081d3240fd24"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "level",
+                "symbol_kind": "constant",
+                "notes": "global const initialiser gains a `'navigator' in globalThis` guard and reads navigator via globalThis"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "`level` is a module-level const bound to an IIFE result, not a named function declaration; it is labelled as a changed constant/global."
+        }
+      ]
+    },
+    {
+      "id": "csharp-newtonsoft-3132",
+      "repo": "JamesNK/Newtonsoft.Json",
+      "pr": 3132,
+      "title": "Trim disabled dynamic serializer paths",
+      "url": "https://github.com/JamesNK/Newtonsoft.Json/pull/3132",
+      "base_sha": "670a4c4452f5b08fb22e814be578306ac789edf9",
+      "head_sha": "21053ff71bd8c18a684d07c9f7e5a2a1784ec104",
+      "license": "MIT",
+      "notes": "Added-file case: the new test file is the smallest file in the PR (the other changed files are multi-thousand-line serializers). The whole file body is wrapped in `#if DNXCORE50`, which makes it a useful parser/extraction probe for preprocessor conditionals.",
+      "files": [
+        {
+          "old_path": null,
+          "new_path": "Src/Newtonsoft.Json.Tests/Serialization/DynamicFeatureSwitchTests.cs",
+          "old_file": "files/csharp-newtonsoft-3132/DynamicFeatureSwitchTests.cs.old",
+          "new_file": "files/csharp-newtonsoft-3132/DynamicFeatureSwitchTests.cs.new",
+          "language": "csharp",
+          "sha256": {
+            "old": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new": "f6bf5244deab943b55533d23d6a950384aa6eec0a93c6857247e78e052a8a1b0"
+          },
+          "blob_sha": {
+            "old": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+            "new": "f046a86fe5c3c679b3091c113137e72d8b1b6b42"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "add",
+                "name": "DynamicFeatureSwitchCollection",
+                "symbol_kind": "class",
+                "notes": "new xunit collection-definition class"
+              },
+              {
+                "type": "add",
+                "name": "Name",
+                "symbol_kind": "constant",
+                "notes": "public const string Name in the new class"
+              },
+              {
+                "type": "add",
+                "name": "DynamicFeatureSwitchTests",
+                "symbol_kind": "class",
+                "notes": "new test class"
+              },
+              {
+                "type": "add",
+                "name": "DynamicFeatureSwitch_DisablesSerializerDynamicPaths",
+                "symbol_kind": "method",
+                "notes": "new [Test] method"
+              }
+            ],
+            "containers": [
+              {
+                "type": "add",
+                "name": "Newtonsoft.Json.Tests.Serialization",
+                "container_kind": "namespace",
+                "notes": "the added file declares this namespace (inside #if DNXCORE50)"
+              }
+            ]
+          },
+          "notes": "Attribute/annotation changes do not apply here (new declarations only). File has no trailing newline, matching the PR exactly."
+        }
+      ]
+    },
+    {
+      "id": "go-pflag-550",
+      "repo": "spf13/pflag",
+      "pr": 550,
+      "title": "Distinguish numeric flag overflow from invalid syntax",
+      "url": "https://github.com/spf13/pflag/pull/550",
+      "base_sha": "7b3c6eb4194a1d06e9e0eec9c24860a9c0045ad2",
+      "head_sha": "45c23e5380f6004325d018c001c548012bec00aa",
+      "license": "BSD-3-Clause",
+      "notes": "Merged via merge commit; base_sha/head_sha are the two parents' relevant trees (head_sha is the merge commit whose first parent is base_sha). The new helper `numericParseError` lives in errors.go (not vendored, too large; the int.go pair shows its call site).",
+      "files": [
+        {
+          "old_path": "int.go",
+          "new_path": "int.go",
+          "old_file": "files/go-pflag-550/int.go.old",
+          "new_file": "files/go-pflag-550/int.go.new",
+          "language": "go",
+          "sha256": {
+            "old": "35b9be3bb2fab7c2a8bc24513d0a9e551f6db84f5bafc6babd99f3167b18d743",
+            "new": "9ce4b78ffddf33440efee6d26f1f1d8b7a6b1e9b35adc3d7f2a79660b83815d0"
+          },
+          "blob_sha": {
+            "old": "45e83bf6001cec4b5db2d0f7c4ba14c0fe34ba70",
+            "new": "429a2450d3fb7455f1fdb9280bc78a660b471cdd"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "Set",
+                "symbol_kind": "method",
+                "notes": "intValue.Set returns numericParseError(err, ...) instead of errors.New(...), so errno is preserved; imports shrink accordingly"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Other funcs in int.go (Type, String, conv/Get/flag helpers) are unchanged."
+        },
+        {
+          "old_path": null,
+          "new_path": "numeric_error_go1.13_test.go",
+          "old_file": "files/go-pflag-550/numeric_error_go1.13_test.go.old",
+          "new_file": "files/go-pflag-550/numeric_error_go1.13_test.go.new",
+          "language": "go",
+          "sha256": {
+            "old": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "new": "f86664ddbd6aa768fb2c1b77d7b4f857d180b1306a483d07b85bb711c202d8dc"
+          },
+          "blob_sha": {
+            "old": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+            "new": "977d503d0734c51dd77f2124247574ffa929a398"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "add",
+                "name": "pflag",
+                "symbol_kind": "module",
+                "notes": "package declaration introduced with the added file (symbol layer: Go package has no container wrapper)"
+              },
+              {
+                "type": "add",
+                "name": "TestNumericParseErrors",
+                "symbol_kind": "function"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Added-file case (empty old side); the file starts with build-tag comments. The `package pflag` declaration is part of the added declaration set."
+        }
+      ]
+    },
+    {
+      "id": "ruby-rubocop-16612",
+      "repo": "rubocop/rubocop",
+      "pr": 16612,
+      "title": "Fix an error for `Layout/EmptyLinesAroundAccessModifier` at end of file",
+      "url": "https://github.com/rubocop/rubocop/pull/16612",
+      "base_sha": "7961c37c77ac44d88ffa3cde0f700a9043bad0ce",
+      "head_sha": "8b5e9ee086f67c45ffd8efffd097c95c95e99ff4",
+      "license": "MIT",
+      "notes": "Merged via merge commit; base/head are the merge commit's parents. The spec file is large and not vendored; the cop source carries the three fixes.",
+      "files": [
+        {
+          "old_path": "lib/rubocop/cop/layout/empty_lines_around_access_modifier.rb",
+          "new_path": "lib/rubocop/cop/layout/empty_lines_around_access_modifier.rb",
+          "old_file": "files/ruby-rubocop-16612/empty_lines_around_access_modifier.rb.old",
+          "new_file": "files/ruby-rubocop-16612/empty_lines_around_access_modifier.rb.new",
+          "language": "ruby",
+          "sha256": {
+            "old": "5683739512968f79c8e8dcfeb0d65d6d6a1f5e84aab77e1cd5c3d6b22e9dd774",
+            "new": "7b04fe34fe85ca6ee053a223dfee73f969f7ff4923ecaa0ad6783226795c4e19"
+          },
+          "blob_sha": {
+            "old": "b35c9181801d4468e3bdf508f8dc476c9a9defd0",
+            "new": "e8201b76733bc6316adc6a607ea64205b0f72c14"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "previous_line_ignoring_comments",
+                "symbol_kind": "method",
+                "notes": "returns nil when send_line <= 1"
+              },
+              {
+                "type": "modify",
+                "name": "next_line_empty?",
+                "symbol_kind": "method",
+                "notes": "returns true when the next line does not exist (end of file)"
+              },
+              {
+                "type": "modify",
+                "name": "next_line_blank_and_exists?",
+                "symbol_kind": "method",
+                "notes": "safe navigation on the missing-line case"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "No declarations added/removed/renamed; module nesting unchanged."
+        }
+      ]
+    },
+    {
+      "id": "cpp-gsl-1280",
+      "repo": "microsoft/GSL",
+      "pr": 1280,
+      "title": "Always inline dyn_array_iterator constructor on AArch64",
+      "url": "https://github.com/microsoft/GSL/pull/1280",
+      "base_sha": "7f7bc59c38c67a4fb69eb7d2810cf064b96f0d63",
+      "head_sha": "a22ab8a4d16db1095a15234907f6cddcc7be8280",
+      "license": "MIT",
+      "notes": "Compiler-attribute (annotation) change: add `[[gnu::always_inline]]` (guarded) to the private `dyn_array_iterator` constructor. The file has no extension (GSL convention: C++ headers in include/gsl/), hence the explicit language.",
+      "files": [
+        {
+          "old_path": "include/gsl/dyn_array",
+          "new_path": "include/gsl/dyn_array",
+          "old_file": "files/cpp-gsl-1280/dyn_array.old",
+          "new_file": "files/cpp-gsl-1280/dyn_array.new",
+          "language": "cpp",
+          "sha256": {
+            "old": "7be1055fe7b58fc1cbb30268b8d20bbdaf243d2fd19d512989723d936ce102f0",
+            "new": "dcc11c99b8b25564e2f86ce56b88ef816cd43d3f453e91eb78af034af001490c"
+          },
+          "blob_sha": {
+            "old": "8d2e62577a28a31f6f605158b3e98065eb10e0ba",
+            "new": "cf5123a50ab8922a03304864df5fe38cfe8c92b0"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "dyn_array_iterator",
+                "symbol_kind": "constructor",
+                "notes": "constructor declaration gains a conditionally-compiled [[gnu::always_inline]] attribute plus explanatory comment"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Namespace/class nesting is unchanged; the attribute is metadata on an existing constructor."
+        }
+      ]
+    },
+    {
+      "id": "ts-tsyringe-252",
+      "repo": "microsoft/tsyringe",
+      "pr": 252,
+      "title": "Adds support + test for isOptional argument in @injectAll decorator",
+      "url": "https://github.com/microsoft/tsyringe/pull/252",
+      "base_sha": "2cd2e00a5fd25308bcf911ca250ded3fe9083af5",
+      "head_sha": "170bb4e2fbfeee0b0ee155677c26a4e3644a29b2",
+      "license": "MIT",
+      "notes": "TypeScript decorator change: the @injectAll parameter-decorator factory gains an isOptional flag and the metadata descriptor interface gains an optional property. src/dependency-container.ts also changed but is a large file and is not vendored; the two vendored files carry the decorator-signature and metadata-interface changes.",
+      "files": [
+        {
+          "old_path": "src/decorators/inject-all.ts",
+          "new_path": "src/decorators/inject-all.ts",
+          "old_file": "files/ts-tsyringe-252/inject-all.ts.old",
+          "new_file": "files/ts-tsyringe-252/inject-all.ts.new",
+          "language": "typescript",
+          "sha256": {
+            "old": "f1be6a5715079bb01a3184e119df00c1f186ec60766f001d8b7d836e08386457",
+            "new": "b5a3dbac5b66a38bb06ff1c3f66e9f6a16d0321cf8f59aea293cc7957a2ed4d5"
+          },
+          "blob_sha": {
+            "old": "66e4235fc344a452900341c3342695e723dafe64",
+            "new": "86c3040de907034256398e9ffc2c05fdb7606a95"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "injectAll",
+                "symbol_kind": "function",
+                "notes": "decorator factory signature gains an optional second parameter `isOptional?: boolean`; the TokenDescriptor it builds now stores isOptional"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Decorator-factory declaration; the decorator usage sites are in tests (not vendored)."
+        },
+        {
+          "old_path": "src/providers/injection-token.ts",
+          "new_path": "src/providers/injection-token.ts",
+          "old_file": "files/ts-tsyringe-252/injection-token.ts.old",
+          "new_file": "files/ts-tsyringe-252/injection-token.ts.new",
+          "language": "typescript",
+          "sha256": {
+            "old": "4cb5bf505330ce3340c0363c16f536947d78ecd4591310debd33343f332a5f24",
+            "new": "47038f1cd0d4eea808f2c23db23260c1ec09462cbfdeeb98eb80c81f1df55f97"
+          },
+          "blob_sha": {
+            "old": "a2c0ec13f36228c8ce19f4858be2e1f909b99851",
+            "new": "a6d93e3d6ffd07eada2b6a16156f70bae2d02c19"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "TokenDescriptor",
+                "symbol_kind": "interface",
+                "notes": "interface gains an optional property"
+              },
+              {
+                "type": "add",
+                "name": "isOptional",
+                "symbol_kind": "field",
+                "notes": "new optional `isOptional?: boolean` member on TokenDescriptor"
+              }
+            ],
+            "containers": []
+          },
+          "notes": "Interface/metadata layer for the decorator change; other helpers in this file are unchanged."
+        }
+      ]
+    },
+    {
+      "id": "cpp-gsl-1201",
+      "repo": "microsoft/GSL",
+      "pr": 1201,
+      "title": "replace BYTE_TYPE with a solution based on namespaces",
+      "url": "https://github.com/microsoft/GSL/pull/1201",
+      "base_sha": "c5fbb81ad4b4abb78ccdbbc68b9ffe1692d4341c",
+      "head_sha": "2828399820ef4928cc89b65605dca5dc68efca6e",
+      "license": "MIT",
+      "notes": "C++ namespace-container case: the BYTE_TYPE macro is removed and a new `gsl::impl` namespace (with `impl::byte`) is introduced. The header contains two `namespace impl { ... }` blocks in mutually exclusive preprocessor branches (#if GSL_USE_STD_BYTE / #else): one logical namespace addition, modelled once. include/gsl/span also changed (too large; not vendored).",
+      "files": [
+        {
+          "old_path": "include/gsl/byte",
+          "new_path": "include/gsl/byte",
+          "old_file": "files/cpp-gsl-1201/byte.old",
+          "new_file": "files/cpp-gsl-1201/byte.new",
+          "language": "cpp",
+          "sha256": {
+            "old": "bb9322c2393473fc1530066c821c68574b3583d0079faeb4b4e14ad45e17f798",
+            "new": "cf1353c61dbb13074d5c02fc485922e5301a127c06705120ce835c0d383ea1f7"
+          },
+          "blob_sha": {
+            "old": "7e4c622a1d1e42f091e551f6739917f9d8299ca1",
+            "new": "fe9b286621520fa6f51776bcdb94c29d95cf22db"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "add",
+                "name": "byte",
+                "symbol_kind": "type_alias",
+                "notes": "new `impl::byte` alias in the new nested namespace; declared in two mutually exclusive preprocessor branches and deduplicated to one logical declaration"
+              },
+              {
+                "type": "modify",
+                "name": "to_byte",
+                "symbol_kind": "function",
+                "notes": "both to_byte overloads change return type/casts from the BYTE_TYPE macro to gsl::impl::byte"
+              },
+              {
+                "type": "modify",
+                "name": "to_byte",
+                "symbol_kind": "function",
+                "notes": "second overload (int I template) of the same change; listed twice because two declarations changed"
+              }
+            ],
+            "containers": [
+              {
+                "type": "add",
+                "name": "impl",
+                "container_kind": "namespace",
+                "notes": "new nested namespace introducing impl::byte (full scope `gsl.impl`); declared in two mutually exclusive preprocessor branches, deduplicated to one logical container"
+              }
+            ]
+          },
+          "notes": "Namespace addition plus the two to_byte signature changes it enables; the byte_may_alias macro and the existing gsl::byte alias are unchanged. C++20 constructs make tree-sitter report a degraded parse for this header; one of the two `to_byte` overloads is not recovered, so it is a known recall miss."
+        }
+      ]
+    },
+    {
+      "id": "rust-fd-903",
+      "repo": "sharkdp/fd",
+      "pr": 903,
+      "title": "A couple of minor recommendations from the Code Quality action",
+      "url": "https://github.com/sharkdp/fd/pull/903",
+      "base_sha": "7fe4bfaacb7e248b7db980f5b31508843ef0d5f9",
+      "head_sha": "5ea7cb7a05db0712f8d7073f0aa98a16bdcf7f7d",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Rust impl-origin change: a hand-written `impl Default for FileTypes` block is deleted and replaced by `#[derive(Default)]` on the struct, i.e. the trait impl's representation/origin changes (explicit trait impl -> derive). The `should_ignore` body also replaces a closure with a function path. License is dual MIT OR Apache-2.0.",
+      "files": [
+        {
+          "old_path": "src/filetypes.rs",
+          "new_path": "src/filetypes.rs",
+          "old_file": "files/rust-fd-903/filetypes.rs.old",
+          "new_file": "files/rust-fd-903/filetypes.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "4f7ed29a96f763af2747fe53fb6bef271beb853a0783ecba92c5cfe167410d58",
+            "new": "23c0046de9904c17eca14e5a3b43339159e4b49a432e16f5aa47a1d7c5292abf"
+          },
+          "blob_sha": {
+            "old": "10872a07041a8922c7d3339c46bf07397ca4e12e",
+            "new": "fc0962d75e3c1a658a5f46c717be2997cef45b54"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "FileTypes",
+                "symbol_kind": "struct",
+                "notes": "`#[derive(Default)]` added to the struct (the manual impl is removed)"
+              },
+              {
+                "type": "modify",
+                "name": "should_ignore",
+                "symbol_kind": "method",
+                "notes": "`.map(|m| filesystem::is_executable(m))` simplified to `.map(filesystem::is_executable)`"
+              },
+              {
+                "type": "remove",
+                "name": "default",
+                "symbol_kind": "method",
+                "notes": "the manual impl removal also removes its `default` method; the derive generates an equivalent one but it is not the same declaration"
+              }
+            ],
+            "containers": [
+              {
+                "type": "remove",
+                "name": "FileTypes",
+                "container_kind": "impl",
+                "origin": {
+                  "old": "trait Default",
+                  "new": "derive(Default)"
+                },
+                "notes": "manual `impl Default for FileTypes` removed; the derive generates an equivalent impl (explicit trait impl -> derive representation change)"
+              }
+            ]
+          },
+          "notes": "The impl-origin/trait-impl representation change; no other declarations added or removed."
+        }
+      ]
+    },
+    {
+      "id": "rust-fd-2173",
+      "repo": "sharkdp/fd",
+      "pr": 2173,
+      "title": "refactor: extract FileTypes construction into impl block",
+      "url": "https://github.com/sharkdp/fd/pull/2173",
+      "base_sha": "dbfe46bd1d068a7e5b41086298ce23052c8d521f",
+      "head_sha": "41ee5e954c55dd4b212a7ed2ed7ad6c9779a63b2",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Cross-file/container-move context: the file-type construction logic is moved out of the `construct_config` closure in src/main.rs into a new `FileTypes::from_types` method in the existing inherent impl. src/main.rs is large and not vendored, so this file pair shows the receiving side: an added method plus four added unit tests and a derive-line metadata change. Merge-commit PR (head_sha is the merge commit; base_sha is its first parent).",
+      "files": [
+        {
+          "old_path": "src/filetypes.rs",
+          "new_path": "src/filetypes.rs",
+          "old_file": "files/rust-fd-2173/filetypes.rs.old",
+          "new_file": "files/rust-fd-2173/filetypes.rs.new",
+          "language": "rust",
+          "sha256": {
+            "old": "942515c74f834b1937db335da24941514ee209a2804110e1b82a27810ce82535",
+            "new": "888b7cfc7387cedda40fba5477be35ecdbfba0b2a78d24b55627669eb745025f"
+          },
+          "blob_sha": {
+            "old": "a10924b06c533ce5772e1750f4c3fd8b5804241c",
+            "new": "669668c94b089ade4f0c7ded4669e5f6ef246460"
+          },
+          "labels": {
+            "changes": [
+              {
+                "type": "modify",
+                "name": "FileTypes",
+                "symbol_kind": "struct",
+                "notes": "derive list extended with Debug, PartialEq, Eq"
+              },
+              {
+                "type": "add",
+                "name": "from_types",
+                "symbol_kind": "method",
+                "notes": "new method in the existing `impl FileTypes`, receiving the construction logic moved from src/main.rs"
+              },
+              {
+                "type": "add",
+                "name": "empty_only_implies_files_and_directories",
+                "symbol_kind": "function"
+              },
+              {
+                "type": "add",
+                "name": "empty_with_explicit_file_keeps_directories_off",
+                "symbol_kind": "function"
+              },
+              {
+                "type": "add",
+                "name": "executable_implies_files",
+                "symbol_kind": "function"
+              },
+              {
+                "type": "add",
+                "name": "union_of_multiple_types",
+                "symbol_kind": "function"
+              }
+            ],
+            "containers": [
+              {
+                "type": "add",
+                "name": "tests",
+                "container_kind": "module",
+                "notes": "new `#[cfg(test)] mod tests` scope containing the four added test functions"
+              }
+            ]
+          },
+          "notes": "The `impl FileTypes` block header is unchanged (only a method is added), so the container layer has no event here; the moved-from side (main.rs closure) is not vendored."
+        }
+      ]
+    }
+  ],
+  "corpus": {
+    "prs": 13,
+    "file_pairs": 19,
+    "languages": [
+      "cpp",
+      "csharp",
+      "go",
+      "javascript",
+      "php",
+      "python",
+      "ruby",
+      "rust",
+      "typescript"
+    ],
+    "symbol_labels": 42,
+    "container_labels": 8
+  }
+}

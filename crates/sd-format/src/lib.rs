@@ -67,6 +67,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             Stats::default(),
             Vec::new(),
         );

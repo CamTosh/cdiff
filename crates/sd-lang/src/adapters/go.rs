@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
 use rayon::prelude::*;
-use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, Token};
+use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, SymbolMetadata, Token};
 use tree_sitter::{Node, Parser};
 
 use crate::common::{
-    collect_tokens, collect_tokens_with_local_hook, field_text, insert_bindings, is_public_go,
-    make_symbol, node_text, range, SymbolParts, TokenOptions,
+    collect_tokens, collect_tokens_with_local_hook, field_text, generic_params_field,
+    insert_bindings, is_public_go, make_symbol, node_text, normalized_text, range, SymbolParts,
+    TokenOptions,
 };
+use crate::{Capabilities, LanguageAdapter, Support};
 
 pub fn parse(path: &str, source: &str) -> FileUnit {
     let mut parser = Parser::new();
@@ -50,6 +52,7 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
             symbol.parse_quality = ParseQuality::Degraded;
         }
     }
+    crate::common::dedupe_symbols(&mut symbols);
     FileUnit::new(
         path,
         Language::Go,
@@ -62,6 +65,11 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
 
 fn walk_top_level(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol>) {
     match node.kind() {
+        "package_clause" => {
+            if let Some(symbol) = extract_package(node, source, file) {
+                out.push(symbol);
+            }
+        }
         "function_declaration" => {
             if let Some(symbol) = extract_function(node, source, file) {
                 out.push(symbol);
@@ -90,6 +98,46 @@ fn walk_top_level(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol
     }
 }
 
+/// The file's `package` clause is its module declaration. The package name is
+/// part of every import path, so a package rename is a public/breaking Module
+/// change. Other symbols stay top-level: this symbol is a declaration only and
+/// is deliberately not used as a scope, so existing qualified names are kept.
+fn extract_package(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
+    let name = named_children(node)
+        .into_iter()
+        .find(|child| child.kind() == "package_identifier")
+        .map(|child| node_text(child, source))?;
+    if name.is_empty() {
+        return None;
+    }
+    Some(make_symbol(SymbolParts {
+        kind: SymbolKind::Module,
+        name: name.clone(),
+        qualified_name: name.clone(),
+        parent: None,
+        file: file.to_string(),
+        range: range(node),
+        signature_text: format!("package {name}"),
+        signature_tokens: collect_tokens(node, source, &TokenOptions::NONE),
+        body_tokens: module_fingerprint_tokens(),
+        is_public: true,
+        metadata: SymbolMetadata::default(),
+        container: None,
+    }))
+}
+
+/// A constant abstract body fingerprint for package modules. It intentionally
+/// does not contain the package name: the name lives in `name` and the
+/// signature, and an unchanged body is what lets the matcher pair the module
+/// across a rename instead of reporting an add plus a remove.
+fn module_fingerprint_tokens() -> Vec<Token> {
+    vec![
+        Token::new("keyword", "package", false),
+        Token::new("declaration", "module", false),
+        Token::new("fingerprint", "abstract", false),
+    ]
+}
+
 fn extract_function(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
     let name = field_text(node, "name", source)?.to_string();
     let signature_tokens = signature_tokens(node, source, false);
@@ -107,6 +155,7 @@ fn extract_function(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> 
         })
         .unwrap_or_default();
     let signature_text = function_signature_text(&name, node, source, None);
+    let generics = generic_params_field(node, "type_parameters", source);
     Some(make_symbol(SymbolParts {
         kind: SymbolKind::Function,
         name: name.clone(),
@@ -118,6 +167,11 @@ fn extract_function(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> 
         signature_tokens,
         body_tokens,
         is_public: is_public_go(&name),
+        metadata: SymbolMetadata {
+            decorators: Vec::new(),
+            generics,
+        },
+        container: None,
     }))
 }
 
@@ -144,6 +198,9 @@ fn extract_method(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
         .unwrap_or_default();
     let receiver_text = field_text(node, "receiver", source);
     let signature_text = function_signature_text(&name, node, source, receiver_text);
+    // Go methods cannot declare their own type parameters, but a future grammar
+    // may expose them; keep the same rule as functions rather than assuming.
+    let generics = generic_params_field(node, "type_parameters", source);
     Some(make_symbol(SymbolParts {
         kind: SymbolKind::Method,
         name: name.clone(),
@@ -155,6 +212,11 @@ fn extract_method(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
         signature_tokens,
         body_tokens,
         is_public: is_public_go(&name),
+        metadata: SymbolMetadata {
+            decorators: Vec::new(),
+            generics,
+        },
+        container: None,
     }))
 }
 
@@ -169,6 +231,7 @@ fn extract_type(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
     let signature_tokens = signature_tokens(node, source, false);
     let body_tokens = vec![Token::new("type", "type", false)];
     let type_params = field_text(node, "type_parameters", source).unwrap_or("");
+    let generics = generic_params_field(node, "type_parameters", source);
     let kind_word = match kind {
         SymbolKind::Struct => "struct",
         SymbolKind::Interface => "interface",
@@ -185,6 +248,11 @@ fn extract_type(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
         signature_tokens,
         body_tokens,
         is_public: is_public_go(&name),
+        metadata: SymbolMetadata {
+            decorators: Vec::new(),
+            generics,
+        },
+        container: None,
     }))
 }
 
@@ -213,29 +281,80 @@ fn extract_fields(
         if field.kind() != "field_declaration" {
             continue;
         }
-        let Some(name) = field_text(field, "name", source) else {
+        let names = field_names(field, source);
+        if names.is_empty() {
+            // Embedded fields (`type User struct { Base }`) have no name; the
+            // type itself is already part of the struct's signature.
             continue;
-        };
-        let name = name.to_string();
-        let qualified_name = format!("{parent}.{name}");
+        }
+        // Go has no declaration decorators, but a struct tag (`json:"id"`) is
+        // part of the serialization contract: keep it as field metadata so a
+        // tag change is a metadata/signature change.
+        let decorators: Vec<String> = field_tag(field, source).into_iter().collect();
         let mut signature_tokens = Vec::new();
         if let Some(field_type) = field.child_by_field_name("type") {
             signature_tokens.extend(collect_tokens(field_type, source, &TokenOptions::NONE));
         }
-        let body_tokens = vec![Token::new("field", "go", false)];
-        out.push(make_symbol(SymbolParts {
-            kind: SymbolKind::Field,
-            name: name.clone(),
-            qualified_name,
-            parent: Some(parent.to_string()),
-            file: file.to_string(),
-            range: range(field),
-            signature_text: node_text(field, source),
-            signature_tokens,
-            body_tokens,
-            is_public: is_public_go(&name),
-        }));
+        let signature_text = node_text(field, source);
+        for name in names {
+            out.push(make_symbol(SymbolParts {
+                kind: SymbolKind::Field,
+                name: name.clone(),
+                qualified_name: format!("{parent}.{name}"),
+                parent: Some(parent.to_string()),
+                file: file.to_string(),
+                range: range(field),
+                signature_text: signature_text.clone(),
+                signature_tokens: signature_tokens.clone(),
+                body_tokens: vec![Token::new("field", "go", false)],
+                is_public: is_public_go(&name),
+                metadata: SymbolMetadata {
+                    decorators: decorators.clone(),
+                    generics: Vec::new(),
+                },
+                container: None,
+            }));
+        }
     }
+}
+
+/// The normalized struct tag (`json:"id"` including backticks), if present.
+///
+/// Depending on the grammar revision the tag is either the named field `tag`
+/// or an unfielded `raw_string_literal` child of the field declaration.
+fn field_tag(field: Node<'_>, source: &str) -> Option<String> {
+    let tag = field.child_by_field_name("tag").or_else(|| {
+        named_children(field)
+            .into_iter()
+            .find(|child| child.kind() == "raw_string_literal")
+    })?;
+    let text = normalized_text(tag, source);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// All names of a declaration that repeats the `name` field (`const A, B =
+/// 1, 2`, `var a, b int`, `X, Y int` in a struct). Separator tokens also
+/// carry the field name in the Go grammar, so filter by node kind.
+fn field_names(node: Node<'_>, source: &str) -> Vec<String> {
+    let mut name_nodes = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.children_by_field_name("name", &mut cursor) {
+        if matches!(
+            child.kind(),
+            "identifier" | "field_identifier" | "type_identifier"
+        ) {
+            name_nodes.push(child);
+        }
+    }
+    name_nodes
+        .into_iter()
+        .map(|name| node_text(name, source))
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 fn extract_values(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol>) {
@@ -243,16 +362,14 @@ fn extract_values(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol
     for child in named_children(node) {
         match child.kind() {
             "const_spec" | "var_spec" => {
-                if let Some(symbol) = extract_value_spec(child, source, file, is_const) {
-                    out.push(symbol);
-                }
+                extract_value_spec(child, source, file, is_const, out);
             }
+            // Grouped `var (...)` wraps its specs in a list node; grouped
+            // `const (...)` exposes `const_spec` children directly.
             "var_spec_list" => {
                 for spec in named_children(child) {
                     if spec.kind() == "var_spec" {
-                        if let Some(symbol) = extract_value_spec(spec, source, file, false) {
-                            out.push(symbol);
-                        }
+                        extract_value_spec(spec, source, file, false, out);
                     }
                 }
             }
@@ -261,36 +378,68 @@ fn extract_values(node: Node<'_>, source: &str, file: &str, out: &mut Vec<Symbol
     }
 }
 
-fn extract_value_spec(node: Node<'_>, source: &str, file: &str, is_const: bool) -> Option<Symbol> {
-    let name = field_text(node, "name", source)?.to_string();
+/// Emit one symbol per declared name. A spec repeats the `name` field
+/// (`const A, B int = 1, 2`), so looking up a single name drops every name
+/// after the first.
+fn extract_value_spec(
+    node: Node<'_>,
+    source: &str,
+    file: &str,
+    is_const: bool,
+    out: &mut Vec<Symbol>,
+) {
+    let names = field_names(node, source);
+    if names.is_empty() {
+        return;
+    }
     let ty = node.child_by_field_name("type");
     let value = node.child_by_field_name("value");
     let mut signature_tokens = Vec::new();
     if let Some(ty) = ty {
         signature_tokens.extend(collect_tokens(ty, source, &TokenOptions::SIGNATURE));
     }
-    let body_tokens = value
-        .or(ty)
-        .map(|n| collect_tokens(n, source, &TokenOptions::NONE))
-        .unwrap_or_default();
     let kind = if is_const {
         SymbolKind::Const
     } else {
         SymbolKind::Var
     };
+    let body_tokens = match value.or(ty) {
+        Some(tokens) => collect_tokens(tokens, source, &TokenOptions::NONE),
+        // A const spec may repeat the previous expression (`const (A = iota;
+        // B)`): there are no value tokens to hash, so use a stable abstract
+        // fingerprint instead of an empty body.
+        None => abstract_value_fingerprint(kind),
+    };
     let type_text = ty.map(|n| node_text(n, source)).unwrap_or_default();
-    Some(make_symbol(SymbolParts {
-        kind,
-        name: name.clone(),
-        qualified_name: name.clone(),
-        parent: None,
-        file: file.to_string(),
-        range: range(node),
-        signature_text: format!("{} {name} {type_text}", kind.as_str()),
-        signature_tokens,
-        body_tokens,
-        is_public: is_public_go(&name),
-    }))
+    let kind_word = kind.as_str();
+    for name in names {
+        let signature_text = if type_text.is_empty() {
+            format!("{kind_word} {name}")
+        } else {
+            format!("{kind_word} {name} {type_text}")
+        };
+        out.push(make_symbol(SymbolParts {
+            kind,
+            name: name.clone(),
+            qualified_name: name.clone(),
+            parent: None,
+            file: file.to_string(),
+            range: range(node),
+            signature_text,
+            signature_tokens: signature_tokens.clone(),
+            body_tokens: body_tokens.clone(),
+            is_public: is_public_go(&name),
+            metadata: SymbolMetadata::default(),
+            container: None,
+        }));
+    }
+}
+
+fn abstract_value_fingerprint(kind: SymbolKind) -> Vec<Token> {
+    vec![
+        Token::new("declaration", kind.as_str(), false),
+        Token::new("value", "abstract", false),
+    ]
 }
 
 fn signature_tokens(node: Node<'_>, source: &str, method: bool) -> Vec<Token> {
@@ -395,9 +544,7 @@ fn collect_declaration_bindings(node: Node<'_>, source: &str, names: &mut Vec<St
             }
         }
         "var_spec" | "const_spec" => {
-            if let Some(name) = node.child_by_field_name("name") {
-                collect_identifiers(name, source, names);
-            }
+            names.extend(field_names(node, source));
         }
         _ => {}
     }
@@ -466,3 +613,47 @@ fn named_children(node: Node<'_>) -> Vec<Node<'_>> {
         .filter(|child| child.is_named())
         .collect()
 }
+
+// ---------------------------------------------------------------------------
+// Adapter registration
+// ---------------------------------------------------------------------------
+
+pub(crate) struct GoAdapter;
+
+impl LanguageAdapter for GoAdapter {
+    fn language(&self) -> Language {
+        Language::Go
+    }
+
+    fn grammar(&self) -> tree_sitter::Language {
+        tree_sitter_go::LANGUAGE.into()
+    }
+
+    fn parse(&self, path: &str, source: &str) -> FileUnit {
+        parse(path, source)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+}
+
+const CAPABILITIES: Capabilities = Capabilities {
+    functions: Support::Full,
+    methods: Support::Full,
+    classes: Support::Full,
+    interfaces: Support::Full,
+    enums: Support::NotApplicable,
+    type_aliases: Support::Full,
+    constructors: Support::NotApplicable,
+    fields: Support::Full,
+    constants: Support::Full,
+    // The `package` clause is the module declaration; it is reported as a
+    // module symbol and is deliberately not a scope.
+    modules: Support::Full,
+    macros: Support::NotApplicable,
+    // Struct tags are kept as field metadata, but Go has no decorators.
+    decorators: Support::NotApplicable,
+    generics: Support::Full,
+    containers: Support::NotApplicable,
+};

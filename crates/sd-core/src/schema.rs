@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{Language, SourceRange, SymbolKind};
+use crate::model::{ContainerKind, Language, SourceRange, SymbolKind};
 
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct DiffRequest {
@@ -105,6 +105,7 @@ pub struct DiffResponse {
     pub language: String,
     pub mode: EffectiveMode,
     pub changes: Vec<Change>,
+    pub container_changes: Vec<ContainerChange>,
     pub file_changes: Vec<FileChange>,
     pub dependency_changes: Vec<DependencyChange>,
     pub summary: String,
@@ -155,6 +156,26 @@ pub struct Change {
     #[serde(rename = "type")]
     pub kind: ChangeType,
     pub symbol_kind: SymbolKind,
+    pub name: String,
+    pub old: Option<Location>,
+    pub new: Option<Location>,
+    pub confidence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence_bucket: Option<ConfidenceBucket>,
+    pub evidence: Vec<String>,
+    pub attributes: BTreeMap<String, Value>,
+}
+
+/// A structural change to a container: a Rust `impl`/`trait` block, a
+/// namespace/module or a Swift extension. Containers are reported separately
+/// from declarations because moving a container moves all of its children;
+/// the children are not repeated as ordinary changes.
+#[derive(Clone, Debug, Serialize)]
+pub struct ContainerChange {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: ChangeType,
+    pub container_kind: ContainerKind,
     pub name: String,
     pub old: Option<Location>,
     pub new: Option<Location>,
@@ -248,6 +269,8 @@ pub struct ChangeCounts {
     pub moved: usize,
     pub modify: usize,
     pub breaking: usize,
+    /// Number of container changes; counted separately from symbol changes.
+    pub containers: usize,
 }
 
 impl ChangeCounts {
@@ -271,6 +294,11 @@ impl ChangeCounts {
             }
         }
         counts
+    }
+
+    pub fn with_containers(mut self, container_changes: &[ContainerChange]) -> Self {
+        self.containers = container_changes.len();
+        self
     }
 }
 
@@ -299,7 +327,12 @@ pub struct Risk {
 }
 
 impl Risk {
-    pub fn assess(counts: &ChangeCounts, changes: &[Change], warnings: &[Warning]) -> Self {
+    pub fn assess(
+        counts: &ChangeCounts,
+        changes: &[Change],
+        container_changes: &[ContainerChange],
+        warnings: &[Warning],
+    ) -> Self {
         let mut reasons = Vec::new();
         let mut high = false;
         let mut medium = false;
@@ -307,6 +340,16 @@ impl Risk {
         if counts.breaking > 0 {
             high = true;
             reasons.push("breaking_public_change".to_string());
+        }
+        if container_changes.iter().any(|change| {
+            change
+                .attributes
+                .get("breaking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }) {
+            high = true;
+            reasons.push("breaking_public_container_change".to_string());
         }
         if warnings
             .iter()
@@ -338,7 +381,7 @@ impl Risk {
             RiskLevel::Low
         };
         if reasons.is_empty() {
-            reasons.push(if changes.is_empty() {
+            reasons.push(if changes.is_empty() && container_changes.is_empty() {
                 "no_semantic_changes".to_string()
             } else {
                 "no_high_risk_evidence".to_string()
@@ -356,6 +399,7 @@ pub struct Stats {
     pub lines_changed: usize,
     pub diff_hunks: usize,
     pub semantic_changes: usize,
+    pub container_changes: usize,
     pub latency_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timings: Option<Timings>,
@@ -404,24 +448,33 @@ impl Warning {
 }
 
 impl DiffResponse {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         language: Language,
         mode: EffectiveMode,
         changes: Vec<Change>,
+        container_changes: Vec<ContainerChange>,
         file_changes: Vec<FileChange>,
         dependency_changes: Vec<DependencyChange>,
-        stats: Stats,
+        mut stats: Stats,
         warnings: Vec<Warning>,
     ) -> Self {
-        let summary = build_summary(changes.len(), stats.files_changed, stats.lines_changed);
-        let counts = ChangeCounts::from_changes(&changes);
-        let risk = Risk::assess(&counts, &changes, &warnings);
+        stats.container_changes = container_changes.len();
+        let summary = build_summary(
+            changes.len(),
+            container_changes.len(),
+            stats.files_changed,
+            stats.lines_changed,
+        );
+        let counts = ChangeCounts::from_changes(&changes).with_containers(&container_changes);
+        let risk = Risk::assess(&counts, &changes, &container_changes, &warnings);
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
             engine: EngineInfo::current(),
             language: language.as_str().to_string(),
             mode,
             changes,
+            container_changes,
             file_changes,
             dependency_changes,
             summary,
@@ -436,15 +489,26 @@ impl DiffResponse {
 
 pub fn build_summary(
     semantic_changes: usize,
+    container_changes: usize,
     files_changed: usize,
     lines_changed: usize,
 ) -> String {
-    let changes = if semantic_changes == 1 {
-        "1 semantic change".to_string()
-    } else {
-        format!("{semantic_changes} semantic changes")
-    };
-    if semantic_changes == 0 {
+    let mut parts = Vec::new();
+    if semantic_changes > 0 {
+        parts.push(if semantic_changes == 1 {
+            "1 semantic change".to_string()
+        } else {
+            format!("{semantic_changes} semantic changes")
+        });
+    }
+    if container_changes > 0 {
+        parts.push(if container_changes == 1 {
+            "1 container change".to_string()
+        } else {
+            format!("{container_changes} container changes")
+        });
+    }
+    if parts.is_empty() {
         return format!(
             "No semantic changes across {} ({} lines changed)",
             files_label(files_changed),
@@ -452,7 +516,8 @@ pub fn build_summary(
         );
     }
     format!(
-        "{changes} across {} ({} lines changed)",
+        "{} across {} ({} lines changed)",
+        parts.join(", "),
         files_label(files_changed),
         lines_changed
     )

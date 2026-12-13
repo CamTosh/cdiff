@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cdiff.dev/schema/response-v1.schema.json",
   "title": "cdiff response v1",
-  "description": "Response returned by `cdiff rpc` and POST /v1/diff.",
+  "description": "Response returned by `cdiff rpc` and POST /v1/diff. Schema 1.1 adds `container_changes`, `counts.containers` and `stats.container_changes`; minor versions are additive.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,6 +11,7 @@
     "language",
     "mode",
     "changes",
+    "container_changes",
     "file_changes",
     "dependency_changes",
     "summary",
@@ -61,7 +62,14 @@
       "items": {
         "$ref": "#/$defs/change"
       },
-      "description": "Symbol-level changes. This is what `stats.semantic_changes` counts."
+      "description": "Symbol-level changes. This is what `stats.semantic_changes` counts. Moves that are explained by a file, parent or container move are collapsed."
+    },
+    "container_changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/containerChange"
+      },
+      "description": "Container-level changes: Rust impl/trait blocks, namespaces/modules and extensions. Child symbol moves are collapsed into these; a module declaration change is reported here instead of in `changes`."
     },
     "file_changes": {
       "type": "array",
@@ -218,7 +226,94 @@
         "attributes": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Type-specific details. Known keys include aspects, breaking, renamed_from, signature, propagated_references."
+          "description": "Type-specific details. Known keys include aspects, breaking, renamed_from, signature, metadata and moved_with_file."
+        }
+      }
+    },
+    "containerChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "container_kind",
+        "name",
+        "old",
+        "new",
+        "confidence",
+        "evidence",
+        "attributes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable identifier within this response."
+        },
+        "type": {
+          "enum": [
+            "add",
+            "remove",
+            "rename",
+            "move",
+            "modify"
+          ]
+        },
+        "container_kind": {
+          "enum": [
+            "impl",
+            "trait",
+            "namespace",
+            "module",
+            "extension"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Local identity: the target type for `impl`/`extension`, the local name for a namespace/module/trait. The full scope is in `old`/`new.qualified_name`; trait-impl origin is in `attributes.origin`."
+        },
+        "old": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "confidence_bucket": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Stable reasons, for example container_moved or container_origin_changed."
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Type-specific details. Known keys include breaking, public, renamed_from, origin, aspects and moved_children."
         }
       }
     },
@@ -355,6 +450,7 @@
         "lines_changed",
         "diff_hunks",
         "semantic_changes",
+        "container_changes",
         "latency_ms"
       ],
       "properties": {
@@ -374,7 +470,7 @@
         "semantic_changes": {
           "type": "integer",
           "minimum": 0,
-          "description": "len(changes), excluding file and dependency changes."
+          "description": "len(changes), excluding container, file and dependency changes."
         },
         "latency_ms": {
           "type": "number",
@@ -415,6 +511,11 @@
               "minimum": 0
             }
           }
+        },
+        "container_changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "len(container_changes)."
         }
       }
     },
@@ -450,7 +551,8 @@
         "rename",
         "moved",
         "modify",
-        "breaking"
+        "breaking",
+        "containers"
       ],
       "properties": {
         "add": {
@@ -476,9 +578,14 @@
         "breaking": {
           "type": "integer",
           "minimum": 0
+        },
+        "containers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of container changes. Counted separately from symbol changes."
         }
       },
-      "description": "Counts derived from `changes`."
+      "description": "Counts derived from `changes`; `containers` is the number of container changes. `breaking` counts breaking symbol changes \u2014 a breaking container change is reported in `container_changes[].attributes.breaking` and reflected in `risk`."
     },
     "risk": {
       "type": "object",

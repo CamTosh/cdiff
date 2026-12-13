@@ -31,15 +31,16 @@ signatures[1]{n,before,after}:
 
 | Field | Meaning |
 |---|---|
-| `v` | TOON view version (`1.0`) |
+| `v` | TOON view version (`1.1`) |
 | `lang` | language name (`typescript`, `python`, `rust`, `cpp`, `csharp`, …) or `mixed` |
-| `summary` | semantic changes, files, changed lines, engine ms |
+| `summary` | semantic changes, container changes, files, changed lines, engine ms |
 | `risk` | `low`, `medium` or `high` |
 | `risk_reasons` | evidence strings behind the risk level |
-| `counts` | add/remove/rename/moved/modify/breaking counts |
+| `counts` | add/remove/rename/moved/modify/breaking counts, plus `containers` |
 | `commit` | short SHA when the range contains exactly one commit |
 | `files` | `id,path`; IDs are local to this response |
 | `changes` | one row per semantic change |
+| `container_changes` | only when a container changed; see below |
 | `renames` | only when a symbol name changed; `n` matches `changes.n` |
 | `signatures` | only when a signature changed; `n` matches `changes.n` |
 | `file_changes` | file-level add/remove/rename/move |
@@ -59,6 +60,24 @@ signatures[1]{n,before,after}:
 | `new_line` | start line after, `0` if absent |
 | `confidence` | integer percentage (0–100) |
 | `flags` | compact flags below |
+
+### `container_changes`
+
+Container-level changes are reported separately because moving a container
+moves every declaration inside it; the children are not repeated as symbol
+moves. `containers` are Rust `impl`/`trait` blocks (impl origin is part of the
+identity), C++/C#/PHP/TypeScript namespaces and modules, Rust modules, Swift
+extensions and Ruby modules.
+
+| Column | Meaning |
+|---|---|
+| `n` | 1-based row number |
+| `type` | `rename`, `move`, `modify`, `add`, `remove` |
+| `ckind` | `impl`, `trait`, `ns`, `mod`, `ext` |
+| `name` | display name; for trait impls `Display for User` |
+| `old_file`, `old_line`, `new_file`, `new_line` | file IDs and start lines, `0` if absent |
+| `confidence` | integer percentage (0–100) |
+| `flags` | same flags as `changes` |
 
 ### Flags
 

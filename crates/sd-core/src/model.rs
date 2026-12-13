@@ -153,6 +153,197 @@ impl SymbolKind {
     }
 }
 
+/// Structured declaration metadata that is part of the public API but is not
+/// a declaration of its own.
+///
+/// Decorators, annotations and attributes are kept as source text, in source
+/// order. Generic/type parameters are kept one entry per parameter, without the
+/// enclosing angle brackets, so a caller can tell `T` from `T: Clone`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SymbolMetadata {
+    pub decorators: Vec<String>,
+    pub generics: Vec<String>,
+}
+
+impl SymbolMetadata {
+    pub fn is_empty(&self) -> bool {
+        self.decorators.is_empty() && self.generics.is_empty()
+    }
+
+    /// Canonical form used for hashing. Separators are chosen so that moving a
+    /// decorator from one declaration to another always changes the hash.
+    pub fn canonical(&self) -> String {
+        let mut out = String::new();
+        if !self.decorators.is_empty() {
+            out.push_str("decorators=");
+            out.push_str(&self.decorators.join("\u{1f}"));
+        }
+        if !self.generics.is_empty() {
+            out.push_str(";generics=");
+            out.push_str(&self.generics.join("\u{1f}"));
+        }
+        out
+    }
+}
+
+/// A container groups declarations under a named or target-bound scope.
+///
+/// Containers are meaningful for languages where the scope is public API and
+/// can move independently of the declarations inside it: Rust `impl`/`trait`
+/// blocks, C++/C#/PHP/TypeScript namespaces, Rust modules, Swift extensions and
+/// Ruby modules. A class body is deliberately not a container: classes and
+/// structs are ordinary symbols.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerKind {
+    Impl,
+    Trait,
+    Namespace,
+    Module,
+    Extension,
+}
+
+impl ContainerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContainerKind::Impl => "impl",
+            ContainerKind::Trait => "trait",
+            ContainerKind::Namespace => "namespace",
+            ContainerKind::Module => "module",
+            ContainerKind::Extension => "extension",
+        }
+    }
+}
+
+/// Rust `impl` origin. Inherent impls add methods to a type directly; trait
+/// impls satisfy a named trait. The distinction is public API: moving a method
+/// from `impl User` to `impl Display for User` changes what callers can do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ContainerOrigin {
+    #[default]
+    Unspecified,
+    Inherent,
+    Trait(String),
+}
+
+impl ContainerOrigin {
+    pub fn is_inherent(&self) -> bool {
+        matches!(self, ContainerOrigin::Inherent)
+    }
+
+    pub fn trait_name(&self) -> Option<&str> {
+        match self {
+            ContainerOrigin::Trait(name) => Some(name.as_str()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    /// Unique within a `FileUnit`; symbols reference it from `Symbol.container`.
+    pub id: String,
+    pub kind: ContainerKind,
+    /// The local name: a local module/namespace/trait segment, or the target
+    /// type of an `impl`/`extension`.
+    pub name: String,
+    /// Parent path plus local name, using `.` like symbol qualified names.
+    pub qualified_name: String,
+    pub origin: ContainerOrigin,
+    /// Parent container id for nested namespaces/modules.
+    pub parent: Option<String>,
+    pub file: String,
+    pub range: SourceRange,
+    pub is_public: bool,
+    /// Header of the container declaration (generic parameters, trait bounds,
+    /// where clauses, attributes), excluding the body and excluding nothing
+    /// else. `impl<'src, T> Keyed for Alias<'src, T>` has a different signature
+    /// than `impl<T> Keyed for Alias<T>` even though both are named `Alias`.
+    pub signature_text: String,
+    pub signature_tokens: Vec<Token>,
+    pub signature_hash: Hash,
+}
+
+impl Container {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        kind: ContainerKind,
+        name: impl Into<String>,
+        origin: ContainerOrigin,
+        parent: Option<&Container>,
+        file: impl Into<String>,
+        range: SourceRange,
+        is_public: bool,
+    ) -> Self {
+        let name = name.into();
+        let qualified_name = match parent {
+            Some(parent) if !parent.qualified_name.is_empty() => {
+                format!("{}.{}", parent.qualified_name, name)
+            }
+            _ => name.clone(),
+        };
+        let file = file.into();
+        let id = format!(
+            "ctr_{}",
+            short_hash(&format!(
+                "{}:{}:{}:{}",
+                kind.as_str(),
+                qualified_name,
+                file,
+                range.start_line
+            ))
+        );
+        Self {
+            id,
+            kind,
+            name,
+            qualified_name,
+            origin,
+            parent: parent.map(|parent| parent.id.clone()),
+            file,
+            range,
+            is_public,
+            signature_text: String::new(),
+            signature_tokens: Vec::new(),
+            signature_hash: crate::hash::hash_bytes(b""),
+        }
+    }
+
+    /// Attach the declaration header used to detect generic/attribute changes
+    /// on the container itself. The header should include the target type so a
+    /// renamed target can be normalized through the symbol rename map.
+    pub fn with_signature(mut self, text: impl Into<String>, tokens: Vec<Token>) -> Self {
+        self.signature_text = text.into();
+        self.signature_hash =
+            crate::hash::hash_tokens(&format!("container:{}", self.kind.as_str()), &tokens);
+        self.signature_tokens = tokens;
+        self
+    }
+
+    /// Human-facing name for change output: `Display for User` for trait impls.
+    pub fn display_name(&self) -> String {
+        match (&self.origin, self.kind) {
+            (ContainerOrigin::Trait(trait_name), ContainerKind::Impl) => {
+                format!("{trait_name} for {}", self.name)
+            }
+            _ => self.name.clone(),
+        }
+    }
+
+    pub fn origin_label(&self) -> String {
+        match &self.origin {
+            ContainerOrigin::Unspecified => String::new(),
+            ContainerOrigin::Inherent => "inherent".to_string(),
+            ContainerOrigin::Trait(name) => format!("trait:{name}"),
+        }
+    }
+}
+
+fn short_hash(input: &str) -> String {
+    let hash = blake3::hash(input.as_bytes());
+    hash.to_hex()[..12].to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Token {
     pub kind: &'static str,
@@ -185,6 +376,11 @@ pub struct Symbol {
     pub name: String,
     pub qualified_name: String,
     pub parent: Option<String>,
+    /// Structured decorators/attributes and generic parameters of the
+    /// declaration. Part of the signature hash.
+    pub metadata: SymbolMetadata,
+    /// Id of the nearest enclosing [`Container`], when one was extracted.
+    pub container: Option<String>,
     pub file: String,
     pub range: SourceRange,
     pub signature_text: String,
@@ -226,6 +422,9 @@ pub struct FileUnit {
     pub language: Language,
     pub source_hash: Hash,
     pub symbols: Vec<Symbol>,
+    /// Structural scopes that are not themselves declarations (or that declare
+    /// a scope whose changes are reported as container changes).
+    pub containers: Vec<Container>,
     pub parse_quality: ParseQuality,
     pub warnings: Vec<String>,
 }
@@ -239,11 +438,33 @@ impl FileUnit {
         parse_quality: ParseQuality,
         warnings: Vec<String>,
     ) -> Self {
+        Self::with_containers(
+            path,
+            language,
+            source,
+            symbols,
+            Vec::new(),
+            parse_quality,
+            warnings,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_containers(
+        path: impl Into<String>,
+        language: Language,
+        source: &str,
+        symbols: Vec<Symbol>,
+        containers: Vec<Container>,
+        parse_quality: ParseQuality,
+        warnings: Vec<String>,
+    ) -> Self {
         Self {
             path: path.into(),
             language,
             source_hash: crate::hash::hash_bytes(source.as_bytes()),
             symbols,
+            containers,
             parse_quality,
             warnings,
         }

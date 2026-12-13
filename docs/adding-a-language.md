@@ -1,15 +1,19 @@
 # Adding a language
 
 This is the full checklist for adding a language to `cdiff`. It covers the
-grammar, extraction, contracts, fixtures, tests, benchmarks and documentation.
+grammar, the adapter, contracts, fixtures, tests, benchmarks and documentation.
 
 The rule is unchanged: parsing belongs in `sd-lang`, matching in `sd-core`,
 orchestration in `sd-engine`, and frontends only translate their transport.
 
-## 0. Decide: shared adapter or dedicated adapter?
+## 0. Decide: dedicated adapter or shared C-like adapter?
 
-Use the shared C-like adapter when the language’s declarations map cleanly to
-the existing shape:
+Every language is a `LanguageAdapter` in `crates/sd-lang/src/adapters/`. The
+registry in `crates/sd-lang/src/adapters/mod.rs` maps each `Language::ALL`
+variant to exactly one adapter.
+
+Use the **shared C-like engine** (`crates/sd-lang/src/clike/`) when the
+language’s declarations map cleanly to the existing shape:
 
 - functions / methods;
 - classes / structs / enums / interfaces;
@@ -18,17 +22,21 @@ the existing shape:
 - a `body` field;
 - a `name` field, or a C/C++-style declarator.
 
-Use a dedicated module when the language needs materially different rules:
+The language module then only implements a `ClikeSpec` with its declaration
+rules; traversal, token collection and symbol building are shared.
+
+Use a **dedicated adapter** when the language needs materially different rules:
 
 - different scoping or declaration shapes;
 - language-specific local-variable normalization;
 - overloads, protocols, extensions or attributes that need special handling;
-- an AST where “find the declaration” is not a small `match`.
+- an AST where “find the declaration” is not a small `classify` hook.
 
-Dedicated examples: `typescript.rs`, `python.rs`, `go.rs`.
-Shared example: `clike.rs`.
+Dedicated examples: `adapters/typescript.rs`, `adapters/python.rs`,
+`adapters/go.rs`. Shared-engine examples: `adapters/rust.rs`,
+`adapters/c.rs`, `adapters/php.rs`, `adapters/ruby.rs`.
 
-Both paths still use a real tree-sitter grammar.
+Both paths use a real tree-sitter grammar.
 
 ## 1. Add the grammar
 
@@ -89,51 +97,125 @@ pub fn from_extension(path: &str) -> Option<Self> {
 Be careful with ambiguous extensions such as `.h` (currently C; use `.hpp` for
 C++).
 
-## 3. Register the parser
+## 3. Create and register the adapter
 
-Edit [`crates/sd-lang/src/lib.rs`](../crates/sd-lang/src/lib.rs):
-
-```rust
-Language::Kotlin => clike::parse(language, path, source),
-```
-
-or, for a dedicated adapter:
+Add `crates/sd-lang/src/adapters/kotlin.rs`, declare it in
+[`crates/sd-lang/src/adapters/mod.rs`](../crates/sd-lang/src/adapters/mod.rs)
+and add the adapter to that file’s `ADAPTERS` registry, in the same order as
+the `languages!` list:
 
 ```rust
-mod kotlin;
-Language::Kotlin => kotlin::parse(path, source),
+pub(crate) mod kotlin;
+
+pub(crate) static ADAPTERS: &[&dyn LanguageAdapter] = &[
+    // ...
+    &kotlin::KotlinAdapter,
+];
 ```
 
-If using `clike`, add the grammar to `grammar()` in
-[`crates/sd-lang/src/clike.rs`](../crates/sd-lang/src/clike.rs).
+Implement `LanguageAdapter` from [`crates/sd-lang/src/lib.rs`](../crates/sd-lang/src/lib.rs):
+
+```rust
+use sd_core::model::{FileUnit, Language};
+use crate::{Capabilities, LanguageAdapter, Support};
+
+pub(crate) struct KotlinAdapter;
+
+impl LanguageAdapter for KotlinAdapter {
+    fn language(&self) -> Language {
+        Language::Kotlin
+    }
+
+    fn grammar(&self) -> tree_sitter::Language {
+        tree_sitter_kotlin::LANGUAGE.into()
+    }
+
+    fn parse(&self, path: &str, source: &str) -> FileUnit {
+        // Dedicated adapter: parse and walk here.
+        // Shared engine: `clike::parse(&KotlinSpec, path, source)`.
+        parse_file(path, source)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+}
+
+const CAPABILITIES: Capabilities = Capabilities {
+    functions: Support::Full,
+    // ... one honest value per declaration class
+};
+```
+
+`Capabilities` has one field per declaration class: `functions`, `methods`,
+`classes`, `interfaces`, `enums`, `type_aliases`, `constructors`, `fields`,
+`constants`, `modules`, `macros`, `decorators`, `generics`, `containers`. Use
+`Support::Full` when every common form is extracted, `Partial` when documented
+forms are missing, `None` when the language has the construct but the adapter
+does not extract it, and `NotApplicable` when the language does not have the
+construct in the usual sense. Do not claim equal maturity across languages.
+
+The registry test in
+[`crates/sd-lang/tests/adapters.rs`](../crates/sd-lang/tests/adapters.rs)
+fails if a language is missing, duplicated, out of order, or has an unhealthy
+capability table. Extend the capability expectations there when the new
+language has notable `None`/`NotApplicable` cells.
 
 ## 4. Add extraction rules
 
-For the shared adapter, update these functions in `clike.rs`:
+### 4a. Dedicated adapter
 
-| Function | What to add |
+Follow the structure of `adapters/go.rs` or `adapters/python.rs`:
+
+- parse with `Parser::set_language`;
+- walk declarations only, not expressions;
+- build `SymbolParts` via `make_symbol` from
+  [`crates/sd-lang/src/common.rs`](../crates/sd-lang/src/common.rs);
+- set `parse_quality` to `Degraded` when the root `has_error()`;
+- collect signature tokens and body tokens;
+- mark public symbols conservatively;
+- call `common::dedupe_symbols` / `common::dedupe_containers` before building
+  the `FileUnit`.
+
+### 4b. Shared C-like adapter
+
+Implement `ClikeSpec` in the same module and pass `&KotlinSpec` to
+`clike::parse`. The language module must contain all of the language’s rules;
+[`crates/sd-lang/src/clike/mod.rs`](../crates/sd-lang/src/clike/mod.rs) must
+never gain a `match language`.
+
+| Hook | Responsibility |
 |---|---|
 | `grammar()` | The tree-sitter `LANGUAGE` constant |
 | `classify()` | Declaration node kinds → `SymbolKind` |
-| `should_recurse()` | File/body/namespace/container node kinds |
-| `declaration_name()` | How to find the symbol name |
-| `param_info()` | Parameter node kinds and parameter-name fields |
-| `is_public()` | The language’s visibility rules |
+| `should_recurse()` | Wrapper nodes to walk with the current scope |
+| `declaration_name()` | Name and optional explicit qualified parent |
+| `visibility()` | Public/private rule from the header or scope state |
+| `attributes()` / `generics()` | Structured `SymbolMetadata` |
+| `value_tokens()` | Body tokens of a constant/variable declaration |
+| `header_text()` | Display header; the default stops at the first `{` |
+| `item_override()` | Language-specific declarations and containers |
+| `child_prelude()` | Per-child handling/state (PHP/C# namespace openers, Ruby sections, Rust attributes) |
+| `enter_body()` / `exit_body()` | Per-body scope-state reset/restore |
+| `collects_params()` | Whether parameter names become `$param` placeholders |
+| `pad_body_tokens()` | Stable minimal body tokens (Bash) |
+| `namespace_name()` / `namespace_is_absolute()` | Namespace normalization and absolute PHP namespaces |
+| `skips_using_alias_declaration()` | C++ `using` recovery rule |
 
-You may also need to extend:
+Container-bearing declarations (`impl`, `trait`, namespace, extension, module)
+are usually handled from `item_override` with the walker helpers:
+`walk_children`, `walk_item`, `open_namespace`, `scoped_namespace_block`,
+`make_container`, `push_container`, `push_symbol`, `header_text`,
+`header_tokens`, `attributes`, `generics`, `symbol_is_public` and
+`type_body_tokens`.
 
-- `collect_type_body_tokens` for type bodies;
-- `is_cpp_method`-style detection for declaration-only methods;
-- `body` / declarator / name handling for unusual AST shapes.
+Shared engine helpers in `clike/` include `qualify`, `split_qualified`,
+`signature_body_fingerprint`, `abstract_body`, `base_type_name`,
+`declarator_text`, `contains_kind`, `child_by_kind`, `named_children` and
+`field_children`.
 
-For a dedicated adapter, follow the structure of `go.rs` or `python.rs`:
-
-- parse with `Parser::set_language`;
-- walk only declarations, not expressions;
-- build `SymbolParts` via `make_symbol`;
-- set `parse_quality` to `Degraded` when the root `has_error()`;
-- collect signature tokens and body tokens;
-- mark public symbols conservatively.
+If the rules no longer fit these hooks, stop and use a dedicated adapter instead
+of special-casing the engine.
 
 ### Semantic rules
 
@@ -293,7 +375,7 @@ Update:
 
 - [`README.md`](../README.md) language table and supported-language sentence;
 - [`docs/capability-matrix.md`](capability-matrix.md) status rows;
-- [`docs/architecture.md`](architecture.md) adapter row;
+- [`docs/architecture.md`](architecture.md) extraction-adapter section;
 - [`docs/design.md`](design.md) language/adapter notes;
 - [`CHANGELOG.md`](../CHANGELOG.md);
 - the `cdiff` and `sd-lang` crate descriptions if the list is duplicated there.
@@ -311,6 +393,7 @@ cargo test --workspace
 ./scripts/validate-schema.sh
 python3 bench/language_bench.py --check
 python3 bench/fixture_bench.py --check
+python3 bench/pr_corpus.py --check
 ```
 
 Then the release build:
@@ -326,8 +409,10 @@ check and the JSON schema validation job.
 
 - [ ] grammar added to workspace and `sd-lang`;
 - [ ] `Language` variant added to the `languages!` list, extension, aliases and error text;
-- [ ] parser dispatch;
-- [ ] extraction/classification/public rules;
+- [ ] adapter module created and registered in `adapters/mod.rs` (same order as `languages!`);
+- [ ] `LanguageAdapter` implemented: `language`, `grammar`, `parse`, `capabilities`;
+- [ ] `Capabilities` filled honestly per declaration class;
+- [ ] dedicated extractor or `ClikeSpec` hooks, without touching the engine’s language-agnostic rules;
 - [ ] default virtual path;
 - [ ] request/response schema enums;
 - [ ] CLI/HTTP/MCP hints and enums;
@@ -337,6 +422,7 @@ check and the JSON schema validation job.
 - [ ] fixture/matrix language counts updated;
 - [ ] matrix `Spec` entry;
 - [ ] language-specific tests where needed;
+- [ ] capability table and `tests/adapters.rs` expectations updated;
 - [ ] `language_bench.py` case;
 - [ ] README/docs/CHANGELOG;
 - [ ] fmt, clippy, tests, boundaries, schema, both benchmark checks;

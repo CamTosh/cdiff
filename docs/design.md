@@ -88,12 +88,14 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 The boundaries are enforced by `scripts/check-boundaries.sh`. Frontends must
 not parse source or run git; `sd-engine` must not know about clap, axum or MCP.
 
-TypeScript and JavaScript share a dedicated JS/TS extractor; Python and Go have
-dedicated adapters. Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash share
-a conservative C-like adapter. Every one of them still uses
-its own tree-sitter grammar; “C-like” describes shared extraction logic, not a
-regex or text-based fallback. Grammar coverage is not the same thing as equal
-language-specific semantic maturity; the former is broad, the latter is
+Every language is a `LanguageAdapter` behind one interface; the registry
+guarantees exactly one adapter per language. TypeScript/JavaScript share a
+dedicated JS/TS implementation and Python and Go have dedicated adapters. Rust,
+PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash have one adapter module each
+over a conservative shared C-like traversal engine. Every one of them still
+uses its own tree-sitter grammar; “C-like” describes shared extraction logic,
+not a regex or text-based fallback. Grammar coverage is not the same thing as
+equal language-specific semantic maturity; the former is broad, the latter is
 deliberately incremental.
 
 ## 5. Semantic model
@@ -102,6 +104,8 @@ For each file, the parser extracts:
 
 - functions and methods;
 - classes, interfaces, type aliases, structs, enums;
+- constants and globals;
+- modules and namespaces;
 - parameters, return types, generics, decorators and modifiers;
 - a normalized body fingerprint;
 - imports and doc comments (roadmap).
@@ -110,20 +114,46 @@ Each symbol records:
 
 - kind, name and qualified name;
 - source ranges on both sides;
-- a signature hash;
-- a body hash;
+- a signature hash and a body hash;
+- structured metadata: decorators/annotations/attributes and generic
+  parameters, in addition to their presence in the signature hash;
 - token shingles for fuzzy matching;
-- visibility and parse quality.
+- visibility, parse quality and the enclosing container (if any).
+
+### Containers
+
+A container is a named or target-bound scope that can move independently of the
+declarations inside it: a Rust `impl` or `trait` block, a C++/C#/PHP/TypeScript
+namespace, a Rust `mod`, a Swift extension or a Ruby module. Containers are
+reported in `container_changes`, not in `changes`, because one container move
+affects every child declaration:
+
+- moving/renaming a container collapses the “move” of every unchanged child;
+- a Rust `impl` records its origin (inherent vs `impl Trait for Type`), so
+  moving a method between an inherent and a trait impl is an origin change;
+- a module/namespace declaration is still extracted as a `module` symbol for
+  inspection, but the matcher reports its add/remove/rename/move through the
+  container layer instead of duplicating it;
+- a declaration that genuinely changed inside a moved container is a `modify`
+  carrying `moved_with_container`.
+
+Classes and structs are deliberately ordinary symbols, not containers: renaming
+a class is a declaration rename and moves its children with it.
 
 ## 6. Matching pipeline
 
 1. **Exact identity** — kind, name, signature and body hash.
 2. **Same qualified name** — same symbol even when the body changed.
-3. **Exact body hash** — rename and move candidates.
+3. **Exact body hash** — rename and move candidates; ties are broken by
+   overlapping child declarations so namespaces with identical bodies pair with
+   the right namespace.
 4. **Same file/signature** — a replacement at roughly the same position.
 5. **Parent mapping** — methods of a renamed or moved class/type.
-6. **Fuzzy** — weighted body, signature, name, scope and size similarity.
-7. **Residual** — add or remove.
+6. **Container mapping** — namespaces, modules, impls and extensions are
+   matched with rename/origin awareness; changed children are attached to the
+   container rather than reported as separate moves.
+7. **Fuzzy** — weighted body, signature, name, scope and size similarity.
+8. **Residual** — add or remove.
 
 Noise reduction is a first-class part of the pipeline:
 
@@ -133,9 +163,12 @@ Noise reduction is a first-class part of the pipeline:
   where they are contract (Python, Swift argument labels);
 - a moved file does not produce one move per child symbol;
 - a renamed class/type does not produce one move per method;
+- a moved container does not produce one move per child declaration;
 - a renamed callee does not mark every caller as modified;
 - declaration order is ignored at module/class level;
-- comments and formatting are ignored.
+- comments and formatting are ignored;
+- decorator/annotation/generic changes are metadata aspects of a `modify`,
+  never a rename or a move.
 
 Every change carries a confidence score and evidence strings. A false positive
 is more expensive than a false negative, so ambiguous matches are reported
@@ -154,21 +187,25 @@ walking commits and running the semantic diff per commit.
 ## 8. Output contracts
 
 JSON is the canonical contract. It contains the engine version, grammar
-versions, changes, locations, confidence, evidence, attributes, stats and
-warnings.
+versions, symbol changes (`changes`), structural changes
+(`container_changes`), file changes, locations, confidence, evidence,
+attributes, metadata, stats and warnings. Schema minor versions are additive:
+1.1 adds `container_changes`, `counts.containers` and
+`stats.container_changes`.
 
 TOON is a compact projection for LLM prompts, not a second contract. It
 flattens the response into tabular arrays:
 
 - `files` once, with numeric IDs;
 - one row per change;
-- optional `renames` and `signatures` tables;
+- optional `container_changes`, `renames` and `signatures` tables;
 - optional `commit` SHA for a single-commit range.
 
-The response also carries `counts` (add/remove/rename/moved/modify/breaking)
-and an evidence-based `risk` object. `confidence` is a heuristic match score,
-not a calibrated probability; ambiguous candidates are explicitly marked and
-capped below the high-confidence bucket. `public_only` filters to public symbols.
+The response also carries `counts` (add/remove/rename/moved/modify/breaking/
+containers) and an evidence-based `risk` object. `confidence` is a heuristic
+match score, not a calibrated probability; ambiguous candidates are explicitly
+marked and capped below the high-confidence bucket. `public_only` filters both
+symbol and container changes to public API.
 
 The HTTP API negotiates `application/json`, `text/toon` or `text/plain` and
 supports gzip.
@@ -187,18 +224,23 @@ Metrics to publish:
   category.
 
 The current benchmark scripts cover latency, TOON size, parallel scaling and
-the git path. A 100-PR corpus with manual labels is the next evaluation step.
+the git path. A labelled corpus of real merged pull requests lives in
+[`fixtures/pr-corpus`](../fixtures/pr-corpus) and is scored by
+`bench/pr_corpus.py`: symbol changes and container changes are compared with
+the human labels per file pair and reported as precision/recall/F1. The corpus
+is still small (tens of file pairs, not 100 PRs), so the numbers are an
+engineering regression signal, not a statistical claim about all repositories.
 
 ## 10. Roadmap
 
 1. HTTP authentication, remote repositories and a concurrency semaphore.
-2. A 100-PR benchmark corpus and a published report.
+2. Grow the labelled real-PR corpus towards 100 PRs and publish a report.
 3. `--history` for multi-commit attribution.
 4. Documentation and import/dependency changes.
 5. A content-addressed cache keyed by blob OID and extractor version.
 6. GitHub Action and MCP packaging.
 7. Additional languages and deeper language-specific semantics after the current
-   fourteen-language core is stable.
+   fifteen-language core is stable.
 
 ## 11. Risks
 

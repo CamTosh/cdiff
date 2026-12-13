@@ -57,33 +57,37 @@ cargo build --release --workspace
 
 | Language | Extensions | Extracted declarations | Adapter |
 |---|---|---|---|
-| TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums | dedicated |
-| JavaScript | `.js` `.mjs` `.cjs` `.jsx` | functions, methods, classes, arrow functions | JS/TS |
-| Python | `.py` `.pyi` | functions, methods, classes | dedicated |
-| Go | `.go` | functions, methods, structs, interfaces, types | dedicated |
-| Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, impls | C-like |
-| PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums | C-like |
-| C | `.c` `.h` | functions, structs, unions, enums | C-like |
-| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases | C-like |
-| Zig | `.zig` | functions, methods, structs, enums, unions | C-like |
-| Java | `.java` | methods, constructors, classes, interfaces, enums, records | C-like |
-| C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates | C-like |
-| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases | C-like |
-| Ruby | `.rb` `.rake` | methods, singleton methods, classes, modules | C-like |
-| Bash | `.sh` `.bash` | functions | C-like |
+| TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums, constants, namespaces, decorators, generics | dedicated |
+| JavaScript | `.js` `.mjs` `.cjs` `.jsx` | functions, methods, classes, arrow functions, constants, decorators | JS/TS |
+| Python | `.py` `.pyi` | functions, methods, classes, constants/globals, decorators, generics | dedicated |
+| Go | `.go` | functions, methods, structs, interfaces, types, constants, package, generics, struct tags | dedicated |
+| Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, constants, modules, attributes, generics, impl/trait containers | C-like |
+| PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums, constants, namespaces, attributes | C-like |
+| C | `.c` `.h` | functions, structs, unions, enums, file-scope constants/globals | C-like |
+| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases, constants/globals, namespaces, templates, attributes | C-like |
+| Zig | `.zig` | functions, methods, structs, enums, unions, top-level constants/globals | C-like |
+| Java | `.java` | methods, constructors, classes, interfaces, enums, records, constants, package/module, annotations, generics | C-like |
+| C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates, constants, namespaces, attributes, generics | C-like |
+| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases, top-level constants, attributes, generics | C-like |
+| Ruby | `.rb` `.rake` | methods, singleton methods, classes, modules, constants, globals, `attr_*` fields | C-like |
+| Bash | `.sh` `.bash` | functions, top-level variables and readonly constants | C-like |
 
 The semantic matcher is shared across languages. A rename, move, add, remove or
-signature change has the same JSON shape everywhere.
+signature change has the same JSON shape everywhere, and a structural change
+(namespace/impl/extension/module) is reported in a separate
+`container_changes` array.
 
-**Coverage is not equal maturity.** TypeScript/JavaScript share a dedicated
-JS/TS extractor and Python/Go have dedicated adapters; the other languages
-share a conservative C-like adapter. The
-JSON exposes confidence, evidence and risk so callers do not have to treat
-every match as equally trustworthy.
+**Coverage is not equal maturity.** Every language is a `LanguageAdapter`
+behind one interface; TypeScript/JavaScript share a dedicated JS/TS adapter and
+Python/Go have dedicated adapters, while the other languages are per-language
+adapters over a conservative shared C-like traversal. The JSON exposes
+confidence, evidence and risk so callers do not have to treat every match as
+equally trustworthy.
 
 The C-like adapter is still tree-sitter: each language has its own grammar
-crate. “C-like” refers to the shared traversal/extraction logic, not a separate
-parser or a regex-based fallback.
+crate and its own classification/visibility/metadata/container rules. “C-like”
+refers to the shared traversal/extraction engine, not a separate parser or a
+regex-based fallback.
 
 `confidence` is a **heuristic match score**, not a calibrated probability. A
 `0.95` score means "strong structural evidence under the current rules", not
@@ -128,14 +132,34 @@ gives a compact tabular view. Output goes to stdout; diagnostics go to stderr.
 ## How it works
 
 1. **Parse** both versions with tree-sitter.
-2. **Extract** functions, methods, classes, interfaces, types and imports.
+2. **Extract** symbols (functions, methods, types, fields, constants,
+   namespaces) with structured decorator/generic metadata, plus the containers
+   that scope them (`impl`/`trait`, namespaces/modules, extensions).
 3. **Normalize** formatting, comments, trailing commas, local variable names,
    non-contract parameter names and declaration order.
 4. **Match** symbols with exact identity, qualified name, body hash, fuzzy
-   fingerprints and parent-move mapping.
-5. **Classify** `rename`, `move`, `modify`, `add`, `remove`; collapse file/class
-   moves and propagate renames so callers are not reported as modified.
+   fingerprints, parent-move and container-mapping.
+5. **Classify** `rename`, `move`, `modify`, `add`, `remove` for symbols and
+   container-level add/remove/rename/move/origin/signature changes; collapse
+   file/class/container moves and propagate renames so callers are not reported
+   as modified.
 6. **Format** JSON, TOON or text.
+
+### Containers and metadata
+
+`changes` is the symbol layer. `container_changes` is the structural layer:
+Rust `impl`/`trait` blocks and modules, C++/C#/PHP/TypeScript namespaces, Swift
+extensions and Ruby modules. A container move collapses the moves of its
+children; a Rust `impl` keeps its origin, so moving a method from
+`impl User` to `impl Display for User` is one container `modify` with
+`attributes.origin` before/after. Module/namespace declaration changes are
+reported through the container layer instead of being duplicated as module
+symbols.
+
+Decorators/annotations/attributes and generic parameters are first-class
+metadata. They are hashed as part of the signature and exposed as
+`attributes.metadata.decorators` / `attributes.metadata.generics` with
+before/after values and `metadata` in `attributes.aspects`.
 
 The dependency boundaries are enforced:
 
@@ -153,8 +177,9 @@ See [docs/architecture.md](docs/architecture.md).
 
 ## Metrics
 
-Release build, Apple Silicon macOS, warm process, end-to-end wall time including
-process startup:
+Benchmarks run on a **MacBook Pro (Apple M1 Pro, 10-core CPU: 8 performance +
+2 efficiency cores, 32 GB unified memory, macOS 26.5.2, arm64)**. Release build,
+warm process, end-to-end wall time including process startup:
 
 | Case | p50 | p95 |
 |---|---:|---:|
@@ -188,13 +213,14 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 - HTTP runs on Tokio's multi-thread runtime and moves engine work to
   `spawn_blocking`.
 
-40 changed TypeScript files × 20 functions:
+40 changed TypeScript files × 20 functions, on the same Apple M1 Pro
+(10-core CPU, 32 GB RAM):
 
 | Threads | p50 | Speedup |
 |---|---:|---:|
 | `RAYON_NUM_THREADS=1` | 91.4 ms | — |
 | `RAYON_NUM_THREADS=4` | 48.6 ms | **1.9×** |
-| default (logical cores) | 38.8 ms | **2.4×** |
+| default (10 logical cores) | 38.8 ms | **2.4×** |
 
 ### Real fixture benchmark
 
@@ -203,25 +229,26 @@ old/new cases: a service refactor and a comment/formatting variant for every
 language mode. The service case exercises rename, signature modification,
 addition and removal in one realistic file.
 
-Release build, 20 warm runs per language:
+Release build, 20 warm runs per language, on the same Apple M1 Pro
+(10-core CPU, 32 GB RAM):
 
 | Language | p50 | p95 |
 |---|---:|---:|
-| TypeScript | 4.7 ms | 5.0 ms |
-| JavaScript | 5.8 ms | 7.5 ms |
-| TSX | 4.4 ms | 4.7 ms |
-| Python | 5.1 ms | 5.5 ms |
-| Go | 4.9 ms | 5.9 ms |
-| Rust | 5.7 ms | 6.1 ms |
-| PHP | 5.5 ms | 6.2 ms |
-| C | 5.4 ms | 6.6 ms |
-| C++ | 4.7 ms | 5.4 ms |
-| Zig | 5.0 ms | 5.9 ms |
-| Java | 4.7 ms | 5.2 ms |
-| C# | 5.3 ms | 6.0 ms |
-| Swift | 5.2 ms | 6.0 ms |
-| Ruby | 5.7 ms | 9.3 ms |
-| Bash | 4.6 ms | 5.1 ms |
+| TypeScript | 4.8 ms | 5.4 ms |
+| JavaScript | 5.1 ms | 10.3 ms |
+| TSX | 4.8 ms | 9.9 ms |
+| Python | 5.0 ms | 5.4 ms |
+| Go | 5.0 ms | 5.6 ms |
+| Rust | 5.1 ms | 5.5 ms |
+| PHP | 5.1 ms | 5.5 ms |
+| C | 5.0 ms | 5.3 ms |
+| C++ | 5.0 ms | 5.6 ms |
+| Zig | 5.1 ms | 5.3 ms |
+| Java | 5.0 ms | 5.4 ms |
+| C# | 5.2 ms | 5.4 ms |
+| Swift | 5.1 ms | 5.9 ms |
+| Ruby | 5.1 ms | 5.8 ms |
+| Bash | 5.0 ms | 5.4 ms |
 
 ```bash
 python3 bench/fixture_bench.py          # benchmark the real fixtures
@@ -229,10 +256,39 @@ python3 bench/fixture_bench.py --check  # verify every fixture; runs in CI
 python3 bench/language_bench.py --check # synthetic one-rename smoke check
 ```
 
+### Real-PR precision/recall corpus
+
+[`fixtures/pr-corpus`](fixtures/pr-corpus) vendors before/after bytes from real
+merged pull requests (13 PRs, 19 file pairs, 9 languages, 46 symbol labels and
+10 container labels, 272 KB). Each pair is byte-verified against the PR
+(sha256, git blob SHA-1 and unified-diff hunk application) and labelled by
+reading the patch and both files — labels are not engine output.
+
+`bench/pr_corpus.py --check` scores `changes` against symbol labels and
+`container_changes` against container labels and prints per-case and aggregate
+precision/recall/F1. Measured on the current release engine:
+
+| Layer | TP | FP | FN | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Symbol changes | 45 | 0 | 1 | 1.000 | 0.978 | 0.989 |
+| Container changes | 10 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| Combined | 55 | 0 | 1 | 1.000 | 0.982 | 0.991 |
+
+The one miss is a C++20 header the parser reports as degraded. This is a small
+curated corpus, an engineering regression signal rather than a statistical
+claim; `confidence` remains a heuristic score, not a calibrated probability.
+
+```bash
+cargo build --release -p cdiff
+python3 bench/pr_corpus.py --report   # metrics table
+python3 bench/pr_corpus.py --check    # corpus + engine sanity (CI)
+python3 bench/pr_corpus.py --json     # machine-readable metrics
+```
+
 ### Correctness
 
-- 65 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 42-case real fixture corpus, formatting-only no-op, field/property renames, cross-file moves, class/type
-  renames, rename propagation and local variable renames;
+- 169 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 42-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
 - deterministic output (same input, same type/name/location order).
@@ -245,6 +301,7 @@ python3 bench/git_bench.py
 python3 bench/parallel_bench.py
 python3 bench/language_bench.py
 python3 bench/fixture_bench.py
+python3 bench/pr_corpus.py --check
 python3 bench/token_bench.py
 ./scripts/check-boundaries.sh
 ```

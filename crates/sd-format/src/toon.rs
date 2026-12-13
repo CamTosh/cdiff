@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
-use sd_core::model::SymbolKind;
+use sd_core::model::{ContainerKind, SymbolKind};
 use sd_core::schema::{DiffResponse, FileChangeType};
 use serde::Serialize;
 
@@ -17,6 +17,8 @@ struct ToonReport<'a> {
     commit: Option<String>,
     files: Vec<FileRow<'a>>,
     changes: Vec<ChangeRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    container_changes: Vec<ContainerRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     renames: Vec<RenameRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -39,6 +41,21 @@ struct ChangeRow<'a> {
     #[serde(rename = "type")]
     change_type: &'a str,
     kind: &'a str,
+    name: &'a str,
+    old_file: usize,
+    old_line: u32,
+    new_file: usize,
+    new_line: u32,
+    confidence: u32,
+    flags: String,
+}
+
+#[derive(Serialize)]
+struct ContainerRow<'a> {
+    n: usize,
+    #[serde(rename = "type")]
+    change_type: &'a str,
+    ckind: &'a str,
     name: &'a str,
     old_file: usize,
     old_line: u32,
@@ -80,6 +97,14 @@ struct WarningRow<'a> {
 pub fn render(response: &DiffResponse) -> Result<String> {
     let mut paths = BTreeSet::new();
     for change in &response.changes {
+        if let Some(location) = &change.old {
+            paths.insert(location.file.as_str());
+        }
+        if let Some(location) = &change.new {
+            paths.insert(location.file.as_str());
+        }
+    }
+    for change in &response.container_changes {
         if let Some(location) = &change.old {
             paths.insert(location.file.as_str());
         }
@@ -209,6 +234,68 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         }
     }
 
+    let container_changes: Vec<ContainerRow<'_>> = response
+        .container_changes
+        .iter()
+        .enumerate()
+        .map(|(idx, change)| {
+            let (of, ol) = change
+                .old
+                .as_ref()
+                .map(|location| {
+                    (
+                        file_id(Some(location.file.as_str())),
+                        location.range.start_line,
+                    )
+                })
+                .unwrap_or((0, 0));
+            let (nf, nl) = change
+                .new
+                .as_ref()
+                .map(|location| {
+                    (
+                        file_id(Some(location.file.as_str())),
+                        location.range.start_line,
+                    )
+                })
+                .unwrap_or((0, 0));
+            let mut flags = String::new();
+            if change
+                .attributes
+                .get("breaking")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+            {
+                flags.push('B');
+            }
+            if change.confidence < 0.80 {
+                flags.push('?');
+            }
+            if change
+                .evidence
+                .iter()
+                .any(|evidence| evidence == "ambiguous_candidates")
+            {
+                flags.push('A');
+            }
+            if flags.is_empty() {
+                flags.push('x');
+            }
+            ContainerRow {
+                n: idx + 1,
+                change_type: change.kind.as_str(),
+                ckind: container_kind_code(change.container_kind),
+                name: &change.name,
+                old_file: of,
+                old_line: ol,
+                new_file: nf,
+                new_line: nl,
+                confidence: (change.confidence * 100.0).round() as u32,
+                flags,
+            }
+        })
+        .collect();
+
     let file_changes: Vec<FileChangeRow> = response
         .file_changes
         .iter()
@@ -238,9 +325,11 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         v: &response.schema_version,
         lang: &response.language,
         summary: format!(
-            "{} {}, {} {}, {} lines, {:.0}ms",
+            "{} {}, {} container {}, {} {}, {} lines, {:.0}ms",
             response.stats.semantic_changes,
             plural(response.stats.semantic_changes, "change", "changes"),
+            response.stats.container_changes,
+            plural(response.stats.container_changes, "change", "changes"),
             response.stats.files_changed,
             plural(response.stats.files_changed, "file", "files"),
             response.stats.lines_changed,
@@ -249,17 +338,19 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         risk: response.risk.level.as_str(),
         risk_reasons: response.risk.reasons.iter().map(String::as_str).collect(),
         counts: format!(
-            "add={} remove={} rename={} moved={} modify={} breaking={}",
+            "add={} remove={} rename={} moved={} modify={} breaking={} containers={}",
             response.counts.add,
             response.counts.remove,
             response.counts.rename,
             response.counts.moved,
             response.counts.modify,
-            response.counts.breaking
+            response.counts.breaking,
+            response.counts.containers
         ),
         commit,
         files,
         changes,
+        container_changes,
         renames,
         signatures,
         file_changes,
@@ -282,6 +373,16 @@ fn symbol_kind_code(kind: SymbolKind) -> &'static str {
         SymbolKind::Var => "var",
         SymbolKind::Module => "mod",
         SymbolKind::Field => "field",
+    }
+}
+
+fn container_kind_code(kind: ContainerKind) -> &'static str {
+    match kind {
+        ContainerKind::Impl => "impl",
+        ContainerKind::Trait => "trait",
+        ContainerKind::Namespace => "ns",
+        ContainerKind::Module => "mod",
+        ContainerKind::Extension => "ext",
     }
 }
 

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "engine": {
     "name": "cdiff",
     "version": "0.1.0",
@@ -79,17 +79,26 @@
       "evidence": [
         "signature_changed",
         "body_hash_similar",
-        "same_file"
+        "same_file",
+        "metadata_changed"
       ],
       "attributes": {
         "aspects": [
           "signature",
-          "body"
+          "metadata"
         ],
         "breaking": true,
         "signature": {
           "before": "login(email: string): Promise<Session>",
           "after": "login(email: string, remember: boolean): Promise<Session>"
+        },
+        "metadata": {
+          "decorators": {
+            "before": [],
+            "after": [
+              "@memoize"
+            ]
+          }
         }
       }
     },
@@ -215,6 +224,7 @@
       }
     }
   ],
+  "container_changes": [],
   "file_changes": [
     {
       "type": "add",
@@ -225,14 +235,15 @@
     }
   ],
   "dependency_changes": [],
-  "summary": "6 semantic changes across 4 files (412 lines changed)",
+  "summary": "6 semantic changes, 1 container change across 4 files (412 lines changed)",
   "counts": {
     "add": 1,
     "remove": 1,
     "rename": 1,
     "moved": 1,
     "modify": 2,
-    "breaking": 3
+    "breaking": 3,
+    "containers": 1
   },
   "risk": {
     "level": "high",
@@ -254,7 +265,8 @@
     },
     "cache": {
       "hit": true
-    }
+    },
+    "container_changes": 1
   },
   "warnings": []
 }

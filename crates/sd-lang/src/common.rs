@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use sd_core::hash::{hash_identity, hash_tokens, shingles};
-use sd_core::model::SourceRange;
-use sd_core::model::{Symbol, SymbolKind, Token};
+use sd_core::model::{
+    Container, ContainerKind, ContainerOrigin, SourceRange, Symbol, SymbolKind, SymbolMetadata,
+    Token,
+};
 use tree_sitter::Node;
 
 pub struct TokenOptions {
@@ -176,11 +178,20 @@ pub struct SymbolParts {
     pub signature_tokens: Vec<Token>,
     pub body_tokens: Vec<Token>,
     pub is_public: bool,
+    pub metadata: SymbolMetadata,
+    pub container: Option<String>,
 }
 
 pub fn make_symbol(parts: SymbolParts) -> Symbol {
+    let mut signature_text = parts.signature_text;
+    if !parts.metadata.decorators.is_empty() {
+        let decorators = parts.metadata.decorators.join(" ");
+        if !signature_text.starts_with(&decorators) {
+            signature_text = format!("{decorators} {signature_text}");
+        }
+    }
     let signature_hash = hash_tokens(
-        &format!("sig:{}", parts.kind.as_str()),
+        &format!("sig:{}:{}", parts.kind.as_str(), parts.metadata.canonical()),
         &parts.signature_tokens,
     );
     let body_hash = hash_tokens(&format!("body:{}", parts.kind.as_str()), &parts.body_tokens);
@@ -204,9 +215,11 @@ pub fn make_symbol(parts: SymbolParts) -> Symbol {
         name: parts.name,
         qualified_name: parts.qualified_name,
         parent: parts.parent,
+        metadata: parts.metadata,
+        container: parts.container,
         file: parts.file,
         range: parts.range,
-        signature_text: parts.signature_text,
+        signature_text,
         signature_tokens: parts.signature_tokens,
         body_tokens: parts.body_tokens,
         signature_hash,
@@ -218,6 +231,131 @@ pub fn make_symbol(parts: SymbolParts) -> Symbol {
     }
 }
 
+/// Normalize source text for the metadata fields: trim and collapse runs of
+/// whitespace. Metadata is part of the signature hash, so formatting-only
+/// changes must not change it.
+pub fn normalized_text(node: Node<'_>, source: &str) -> String {
+    node_text(node, source)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Decorator/annotation/attribute text in source order.
+pub fn metadata_texts(nodes: &[Node<'_>], source: &str) -> Vec<String> {
+    nodes
+        .iter()
+        .map(|node| normalized_text(*node, source))
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+/// Generic/type parameters as individual entries, without the angle brackets.
+///
+/// Every grammar we use makes each parameter a named child of the parameter
+/// list, so a single generic traversal covers TS, Python (PEP 695), Go, Rust,
+/// Java, C#, Swift and C++.
+pub fn generic_params(node: Option<Node<'_>>, source: &str) -> Vec<String> {
+    let Some(node) = node else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.is_named() {
+            let text = normalized_text(child, source);
+            if !text.is_empty() {
+                out.push(text);
+            }
+        }
+    }
+    if out.is_empty() {
+        let text = normalized_text(node, source);
+        let trimmed = text
+            .trim()
+            .trim_start_matches('<')
+            .trim_end_matches('>')
+            .trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn generic_params_field(node: Node<'_>, field: &str, source: &str) -> Vec<String> {
+    generic_params(node.child_by_field_name(field), source)
+}
+
+/// Build a container from the pieces the language adapters already have.
+#[allow(clippy::too_many_arguments)]
+/// Drop declarations that are reported twice by the same file, which happens
+/// when mutually exclusive preprocessor branches declare the same thing (a
+/// common C/C++ pattern). Two overloads differ in signature and are kept.
+pub fn dedupe_symbols(symbols: &mut Vec<Symbol>) {
+    if symbols.len() < 2 {
+        return;
+    }
+    let mut seen_overloads = std::collections::HashSet::new();
+    let mut seen_declarations = std::collections::HashSet::new();
+    symbols.retain(|symbol| {
+        // Only callables can legitimately repeat the same qualified name
+        // (overloads); for other declarations two equal names in one scope are
+        // preprocessor alternatives or a redefinition, so keep the first.
+        if matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method) {
+            seen_overloads.insert((
+                symbol.kind,
+                symbol.name.clone(),
+                symbol.qualified_name.clone(),
+                symbol.file.clone(),
+                symbol.container.clone(),
+                symbol.signature_hash,
+                symbol.body_hash,
+            ))
+        } else {
+            // The qualified name already encodes the scope, and preprocessor
+            // alternatives can produce copies under different container ids.
+            seen_declarations.insert((
+                symbol.kind,
+                symbol.qualified_name.clone(),
+                symbol.file.clone(),
+            ))
+        }
+    });
+}
+
+/// Same as [`dedupe_symbols`], for containers. Two preprocessor alternatives
+/// that declare the same namespace/impl are one logical container.
+pub fn dedupe_containers(containers: &mut Vec<Container>) {
+    if containers.len() < 2 {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    containers.retain(|container| {
+        seen.insert((
+            container.kind,
+            container.name.clone(),
+            container.qualified_name.clone(),
+            container.file.clone(),
+            container.parent.clone(),
+            container.origin_label(),
+            container.signature_hash,
+        ))
+    });
+}
+
+pub fn make_container(
+    kind: ContainerKind,
+    name: impl Into<String>,
+    origin: ContainerOrigin,
+    parent: Option<&Container>,
+    file: &str,
+    range: SourceRange,
+    is_public: bool,
+) -> Container {
+    Container::new(kind, name, origin, parent, file, range, is_public)
+}
+
 pub fn short_hash(input: &str) -> String {
     let hash = blake3::hash(input.as_bytes());
     hash.to_hex()[..12].to_string()
@@ -226,35 +364,6 @@ pub fn short_hash(input: &str) -> String {
 pub fn field_text<'a>(node: Node<'_>, field: &str, source: &'a str) -> Option<&'a str> {
     node.child_by_field_name(field)
         .and_then(|n| n.utf8_text(source.as_bytes()).ok())
-}
-
-pub fn has_ancestor_kind(mut node: Node<'_>, kind: &str) -> bool {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == kind {
-            return true;
-        }
-        node = parent;
-    }
-    false
-}
-
-pub fn is_public_ts(node: Node<'_>, name: &str) -> bool {
-    if name.starts_with('_') {
-        return false;
-    }
-    if has_ancestor_kind(node, "export_statement") {
-        return true;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if matches!(child.kind(), "export" | "export_statement") {
-            return true;
-        }
-    }
-    // A top-level TS function/class is module-local unless exported. Treat
-    // it as public only when explicitly exported; this keeps `breaking`
-    // conservative.
-    false
 }
 
 pub fn is_public_python(_node: Node<'_>, name: &str) -> bool {

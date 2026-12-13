@@ -4,8 +4,8 @@ use std::str::FromStr;
 use std::time::Instant;
 
 use rayon::prelude::*;
-use sd_core::matcher::{diff_symbols, MatchContext};
-use sd_core::model::{Language, ParseQuality, Symbol};
+use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
+use sd_core::model::{Container, Language, ParseQuality, Symbol};
 use sd_core::pipeline::{build_response, line_stats, InputTimings};
 use sd_core::schema::{
     DiffRequest, DiffResponse, EffectiveMode, Options, RequestSource, Stats, Timings, Warning,
@@ -109,6 +109,8 @@ struct ParsedGitFile {
     language: Option<Language>,
     old_symbols: Vec<Symbol>,
     new_symbols: Vec<Symbol>,
+    old_containers: Vec<Container>,
+    new_containers: Vec<Container>,
     warnings: Vec<Warning>,
     degraded_files: Vec<String>,
     lines_changed: usize,
@@ -125,6 +127,8 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         language: None,
         old_symbols: Vec::new(),
         new_symbols: Vec::new(),
+        old_containers: Vec::new(),
+        new_containers: Vec::new(),
         warnings: Vec::new(),
         degraded_files: Vec::new(),
         lines_changed: 0,
@@ -199,6 +203,7 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
             result.degraded_files.push(old_path.to_string());
         }
         result.old_symbols = unit.symbols;
+        result.old_containers = unit.containers;
     }
     if let Some(unit) = new_unit {
         if unit.parse_quality == ParseQuality::Degraded {
@@ -206,6 +211,7 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
             result.degraded_files.push(new_path.to_string());
         }
         result.new_symbols = unit.symbols;
+        result.new_containers = unit.containers;
     }
 
     let (lines, hunks) = line_stats(old_source, new_source);
@@ -332,6 +338,8 @@ impl Engine {
 
         let mut old_symbols = Vec::new();
         let mut new_symbols = Vec::new();
+        let mut old_containers = Vec::new();
+        let mut new_containers = Vec::new();
         let mut warnings: Vec<Warning> = git_diff
             .warnings
             .iter()
@@ -363,6 +371,8 @@ impl Engine {
             }
             old_symbols.extend(parsed.old_symbols);
             new_symbols.extend(parsed.new_symbols);
+            old_containers.extend(parsed.old_containers);
+            new_containers.extend(parsed.new_containers);
             lines_changed += parsed.lines_changed;
             diff_hunks += parsed.diff_hunks;
         }
@@ -380,7 +390,14 @@ impl Engine {
         }
 
         let match_start = Instant::now();
-        let result = diff_symbols(&old_symbols, &new_symbols, options, &context);
+        let result = diff_symbols_with_containers(
+            &old_symbols,
+            &new_symbols,
+            &old_containers,
+            &new_containers,
+            options,
+            &context,
+        );
         let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
         let stats = Stats {
@@ -388,6 +405,7 @@ impl Engine {
             lines_changed,
             diff_hunks,
             semantic_changes: result.changes.len(),
+            container_changes: result.container_changes.len(),
             latency_ms: load_ms + parse_ms + match_ms,
             timings: Some(Timings {
                 load_ms: Some(load_ms),
@@ -403,6 +421,7 @@ impl Engine {
             language,
             EffectiveMode::Fast,
             result.changes,
+            result.container_changes,
             result.file_changes,
             Vec::new(),
             stats,

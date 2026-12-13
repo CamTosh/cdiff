@@ -2,3 +2,5 @@
 /.cargo-home
 /.npm-cache
 .DS_Store
+__pycache__/
+*.pyc

@@ -27,8 +27,16 @@ pub fn build_response(
     let (lines_changed, diff_hunks) = line_stats(old_source, new_source);
     let files_changed = usize::from(old.source_hash != new.source_hash);
     let mut changes = result.changes;
+    let mut container_changes = result.container_changes;
     if options.public_only {
         changes.retain(|change| {
+            change
+                .attributes
+                .get("public")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        });
+        container_changes.retain(|change| {
             change
                 .attributes
                 .get("public")
@@ -53,6 +61,7 @@ pub fn build_response(
         lines_changed,
         diff_hunks,
         semantic_changes,
+        container_changes: container_changes.len(),
         latency_ms,
         timings: Some(Timings {
             load_ms: Some(input.load_ms),
@@ -69,6 +78,7 @@ pub fn build_response(
             .mode
             .effective(usize::from(old.source_hash != new.source_hash)),
         changes,
+        container_changes,
         result.file_changes,
         Vec::new(),
         stats,
@@ -97,6 +107,7 @@ pub fn empty_response(
     DiffResponse::new(
         language,
         options.mode.effective(0),
+        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),

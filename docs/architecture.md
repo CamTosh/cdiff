@@ -74,6 +74,71 @@ stdout / HTTP body / MCP content
 The parameter names are intentionally aligned. The CLI remains the reference
 for local usage; HTTP and MCP are adapters over the same `DiffRequest`.
 
+## Semantic model
+
+`sd-lang` turns a file into a `FileUnit`:
+
+- **symbols** — functions, methods, classes/structs, interfaces, enums, type
+  aliases, constructors, fields, constants/globals and module/namespace
+  declarations, with ranges, normalized signature/body hashes, token shingles,
+  visibility and structured `SymbolMetadata` (decorators/annotations/attributes
+  and generic parameters);
+- **containers** — named or target-bound scopes that can move independently of
+  their children: Rust `impl`/`trait` blocks and modules, C++/C#/PHP/TypeScript
+  namespaces, Swift extensions and Ruby modules. A Rust `impl` records its
+  origin (inherent or `impl Trait for Type`); a symbol records its nearest
+  container.
+
+`sd-core` matches symbols and containers separately. `changes` is the symbol
+layer; `container_changes` is the structural layer, because one container move
+must not become one symbol move per child. Modules/namespaces are extracted as
+`module` symbols for inspection, but their add/remove/rename/move is reported
+through the container layer. Classes and structs remain ordinary symbols.
+
+## Extraction adapters
+
+Every language is a `LanguageAdapter` in `sd-lang`, and the registry in
+`crates/sd-lang/src/adapters/mod.rs` contains exactly one adapter per
+`Language::ALL` variant:
+
+```rust
+pub trait LanguageAdapter: Sync {
+    fn language(&self) -> Language;
+    fn grammar(&self) -> tree_sitter::Language;
+    fn parse(&self, path: &str, source: &str) -> FileUnit;
+    fn capabilities(&self) -> Capabilities;
+}
+
+pub fn adapter(language: Language) -> &'static dyn LanguageAdapter;
+pub fn adapters() -> &'static [&'static dyn LanguageAdapter];
+pub fn capabilities(language: Language) -> Capabilities;
+```
+
+`sd_lang::parse` is a thin dispatch on top of the registry; `sd-engine` only
+calls `parse`. Adapters live in `crates/sd-lang/src/adapters/`:
+
+- `typescript` covers TS, TSX and JavaScript through three small adapter structs
+  sharing one implementation; `python` and `go` are dedicated adapters;
+- Rust, C, C++, PHP, Java, C#, Swift, Ruby, Bash and Zig have one adapter module
+  each over the shared C-like traversal engine in
+  `crates/sd-lang/src/clike/mod.rs`, because their declaration shapes are
+  similar but their scoping, visibility, attribute and container rules are not.
+
+The engine contains no language-specific declaration matching: each adapter
+module supplies a `ClikeSpec` with hooks for grammar, classification,
+declaration names, visibility, metadata (decorators/generics), containers and
+traversal/body specifics (C/C++ declarators, PHP namespace-semicolon state, Ruby
+visibility sections, Bash and Zig declarations). The engine keeps token
+collection, scope walking and symbol/container construction; helpers shared by
+every extractor stay in `crates/sd-lang/src/common.rs`.
+
+`Capabilities` declares which declaration classes the adapter extracts
+(`Full`, `Partial`, `None`, `NotApplicable`) for functions, methods, classes,
+interfaces, enums, type aliases, constructors, fields, constants, modules,
+macros, decorators, generics and containers. `crates/sd-lang/tests/adapters.rs`
+enforces registry coverage and capability sanity, so the capability matrix has
+a code-side counterpart.
+
 ## Threading
 
 - `sd-engine` uses `rayon` to parse changed git files concurrently.
@@ -120,5 +185,8 @@ MCP returns the same message as an `isError: true` tool result.
    calls `Engine::execute`.
 7. A new output format should be added to `sd-format`, not to a frontend.
 8. A new language should be added to `sd-lang`, not to the matcher or frontends.
-9. Extraction coverage is tracked in [capability-matrix.md](capability-matrix.md);
-   do not claim equal semantic maturity across languages.
+9. Every language has exactly one `LanguageAdapter`; a new language is a new
+   adapter module plus a registry entry, not an `if` in another language's code.
+10. Extraction coverage is tracked in [capability-matrix.md](capability-matrix.md)
+    and in the adapter `capabilities()` table; do not claim equal semantic
+    maturity across languages.

@@ -20,6 +20,11 @@ assertions and are not part of this corpus.
 The end-to-end onboarding checklist is in
 [`docs/adding-a-language.md`](../../docs/adding-a-language.md).
 
+Feature-specific extraction tests (constants/globals, modules/namespaces,
+containers, decorators/generics, origin changes) live in
+`crates/sd-lang/tests/extraction_*.rs`; the labelled real-PR precision/recall
+corpus is separate, in [`fixtures/pr-corpus`](../pr-corpus/README.md).
+
 The corpus is consumed by:
 
 ```bash

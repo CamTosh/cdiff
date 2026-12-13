@@ -3,7 +3,9 @@
 
 use sd_core::diff_units;
 use sd_core::hash::{hash_identity, hash_tokens, shingles};
-use sd_core::model::{FileUnit, Language, ParseQuality, SourceRange, Symbol, SymbolKind, Token};
+use sd_core::model::{
+    FileUnit, Language, ParseQuality, SourceRange, Symbol, SymbolKind, SymbolMetadata, Token,
+};
 use sd_core::schema::{ChangeType, FileChangeType, Options};
 
 fn symbol(file: &str, name: &str, body: &[&str], line: u32) -> Symbol {
@@ -20,6 +22,8 @@ fn symbol(file: &str, name: &str, body: &[&str], line: u32) -> Symbol {
         name: name.to_string(),
         qualified_name: name.to_string(),
         parent: None,
+        metadata: SymbolMetadata::default(),
+        container: None,
         file: file.to_string(),
         range: SourceRange {
             start_line: line,

@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 
 use rayon::prelude::*;
-use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, Token};
+use sd_core::model::{FileUnit, Language, ParseQuality, Symbol, SymbolKind, SymbolMetadata, Token};
 use tree_sitter::{Node, Parser};
 
 use crate::common::{
-    collect_tokens, collect_tokens_with_local_hook, field_text, is_public_python, make_symbol,
-    node_text, range, SymbolParts, TokenOptions,
+    collect_tokens, collect_tokens_with_local_hook, field_text, generic_params, is_public_python,
+    make_symbol, metadata_texts, node_text, normalized_text, range, SymbolParts, TokenOptions,
 };
+use crate::{Capabilities, LanguageAdapter, Support};
 
 const CLASS_BODY_SKIP: &[&str] = &[
     "function_definition",
@@ -57,6 +58,7 @@ pub fn parse(path: &str, source: &str) -> FileUnit {
             symbol.parse_quality = ParseQuality::Degraded;
         }
     }
+    crate::common::dedupe_symbols(&mut symbols);
     FileUnit::new(
         path,
         Language::Python,
@@ -101,6 +103,22 @@ fn walk_top_level(
                 }
             }
         }
+        // Python has no top-level `const`/`var` syntax: a module-level
+        // assignment to a plain identifier is the declaration. Class-body
+        // assignments are handled by `extract_class` as fields, and assignments
+        // inside functions or compound module statements (`if`, `try`, ...) are
+        // locals/nested state, not globals — those nodes never reach here.
+        "expression_statement" => {
+            if let Some(symbol) = extract_module_assignment(node, source, file) {
+                out.push(symbol);
+            }
+        }
+        // PEP 695 `type Name[T] = ...`
+        "type_alias_statement" => {
+            if let Some(symbol) = extract_type_alias(node, source, file) {
+                out.push(symbol);
+            }
+        }
         _ => {}
     }
 }
@@ -115,7 +133,7 @@ fn extract_function(
 ) -> Option<Symbol> {
     let name = field_text(node, "name", source)?.to_string();
     let qualified_name = qualify(parent, &name);
-    let signature_tokens = signature_tokens(node, decorators, source);
+    let signature_tokens = signature_tokens(node, source);
     let locals = local_names(node, source);
     let body_tokens = node
         .child_by_field_name("body")
@@ -129,7 +147,7 @@ fn extract_function(
             )
         })
         .unwrap_or_default();
-    let signature_text = function_signature_text(&name, node, decorators, source);
+    let signature_text = function_signature_text(&name, node, source);
     Some(make_symbol(SymbolParts {
         kind: if parent.is_some() {
             SymbolKind::Method
@@ -145,6 +163,8 @@ fn extract_function(
         signature_tokens,
         body_tokens,
         is_public: is_public_python(node, &name),
+        metadata: declaration_metadata(node, decorators, source),
+        container: None,
     }))
 }
 
@@ -161,7 +181,7 @@ fn extract_class(
         return;
     };
     let qualified_name = qualify(parent, &name);
-    let signature_tokens = class_signature_tokens(node, decorators, source);
+    let signature_tokens = class_signature_tokens(node, source);
     let body = node.child_by_field_name("body");
     let body_tokens = body
         .map(|n| {
@@ -175,7 +195,7 @@ fn extract_class(
             )
         })
         .unwrap_or_default();
-    let signature_text = class_signature_text(&name, node, decorators, source);
+    let signature_text = class_signature_text(&name, node, source);
     let class_public = is_public_python(node, &name);
     out.push(make_symbol(SymbolParts {
         kind: SymbolKind::Class,
@@ -188,6 +208,8 @@ fn extract_class(
         signature_tokens,
         body_tokens,
         is_public: class_public,
+        metadata: declaration_metadata(node, decorators, source),
+        container: None,
     }));
 
     if let Some(body) = body {
@@ -267,10 +289,204 @@ fn extract_class_field(
         signature_tokens,
         body_tokens,
         is_public: !name.starts_with('_'),
+        metadata: SymbolMetadata::default(),
+        container: None,
     }))
 }
 
-fn signature_tokens(node: Node<'_>, decorators: &[Node<'_>], source: &str) -> Vec<Token> {
+/// A module-level assignment is Python's only constant/global declaration
+/// form: `NAME = value`, `NAME: int = value` or the annotation-only
+/// `NAME: int`. Only plain identifier targets count — attribute, subscript and
+/// destructuring (`a, b = ...`) targets are not declarations.
+fn extract_module_assignment(statement: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
+    let assignment = statement
+        .named_child(0)
+        .filter(|child| child.kind() == "assignment")?;
+    let left = assignment.child_by_field_name("left")?;
+    if left.kind() != "identifier" {
+        return None;
+    }
+    let name = node_text(left, source);
+    if name.is_empty() {
+        return None;
+    }
+    let kind = if is_constant_name(&name) {
+        SymbolKind::Const
+    } else {
+        SymbolKind::Var
+    };
+    let annotation = assignment.child_by_field_name("type");
+    let annotation_tokens = annotation
+        .map(|node| collect_tokens(node, source, &TokenOptions::NONE))
+        .unwrap_or_default();
+    let mut signature_tokens = annotation_tokens.clone();
+    signature_tokens.push(Token::new("keyword", kind.as_str(), false));
+    let signature_text = match annotation {
+        Some(node) => format!("{name}: {}", normalized_text(node, source)),
+        None => name.clone(),
+    };
+    let value_tokens = assignment
+        .child_by_field_name("right")
+        .map(|node| collect_tokens(node, source, &TokenOptions::NONE))
+        .unwrap_or_default();
+    // Annotation-only declarations have no value; fingerprint them from the
+    // annotation (padded to six tokens) so renaming a stub constant still pairs
+    // through the exact-body matcher stage.
+    let body_tokens = if value_tokens.is_empty() {
+        abstract_body_fingerprint(&annotation_tokens)
+    } else {
+        value_tokens
+    };
+    Some(make_symbol(SymbolParts {
+        kind,
+        name: name.clone(),
+        qualified_name: qualify(None, &name),
+        parent: None,
+        file: file.to_string(),
+        range: range(statement),
+        signature_text,
+        signature_tokens,
+        body_tokens,
+        is_public: is_public_python(statement, &name),
+        metadata: SymbolMetadata::default(),
+        container: None,
+    }))
+}
+
+/// PEP 8 constant name: at least one letter, every cased letter uppercase;
+/// digits and underscores allowed.
+fn is_constant_name(name: &str) -> bool {
+    let mut has_letter = false;
+    for ch in name.chars() {
+        if ch.is_alphabetic() {
+            has_letter = true;
+            if ch.is_lowercase() {
+                return false;
+            }
+        } else if !(ch.is_ascii_digit() || ch == '_') {
+            return false;
+        }
+    }
+    has_letter
+}
+
+fn abstract_body_fingerprint(annotation_tokens: &[Token]) -> Vec<Token> {
+    let mut tokens = annotation_tokens.to_vec();
+    while tokens.len() < 6 {
+        tokens.push(Token::new("body", "abstract", false));
+    }
+    tokens
+}
+
+/// Structured metadata for a function/class declaration: decorators
+/// (normalized source text, `@` included) and PEP 695 generic parameters.
+///
+/// Decorators live only in metadata: `make_symbol` already prepends them to the
+/// displayed signature text and folds `SymbolMetadata::canonical` into the
+/// signature hash, so keeping them in the signature tokens too would display
+/// and hash them twice.
+fn declaration_metadata(node: Node<'_>, decorators: &[Node<'_>], source: &str) -> SymbolMetadata {
+    SymbolMetadata {
+        decorators: metadata_texts(decorators, source),
+        generics: generic_params(node.child_by_field_name("type_parameters"), source),
+    }
+}
+
+fn extract_type_alias(node: Node<'_>, source: &str, file: &str) -> Option<Symbol> {
+    let left = node.child_by_field_name("left")?;
+    let name = find_identifier(left, source)?;
+    if name.is_empty() {
+        return None;
+    }
+    let qualified_name = qualify(None, &name);
+    let generics = type_alias_generics(left, source);
+    let mut signature_tokens = Vec::new();
+    if let Some(generic_type) = find_child_kind(left, "generic_type") {
+        signature_tokens.extend(collect_tokens(generic_type, source, &TokenOptions::NONE));
+    }
+    let body_tokens = node
+        .child_by_field_name("right")
+        .map(|right| collect_tokens(right, source, &TokenOptions::NONE))
+        .unwrap_or_default();
+    let generic_text = if generics.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", generics.join(", "))
+    };
+    Some(make_symbol(SymbolParts {
+        kind: SymbolKind::TypeAlias,
+        name: name.clone(),
+        qualified_name,
+        parent: None,
+        file: file.to_string(),
+        range: range(node),
+        signature_text: format!("type {name}{generic_text}"),
+        signature_tokens,
+        body_tokens,
+        is_public: is_public_python(node, &name),
+        metadata: SymbolMetadata {
+            decorators: Vec::new(),
+            generics,
+        },
+        container: None,
+    }))
+}
+
+fn find_identifier<'a>(node: Node<'a>, source: &str) -> Option<String> {
+    if node.kind() == "identifier" {
+        return Some(node_text(node, source));
+    }
+    let mut cursor = node.walk();
+    let children: Vec<Node<'a>> = node.children(&mut cursor).collect();
+    for child in children {
+        if let Some(found) = find_identifier(child, source) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_child_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    if node.kind() == kind {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    let children: Vec<Node<'a>> = node.children(&mut cursor).collect();
+    for child in children {
+        if let Some(found) = find_child_kind(child, kind) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// PEP 695 parameters live under `generic_type -> type_parameter "[T]"` on the
+/// alias target, not under a `type_parameters` field.
+fn type_alias_generics(left: Node<'_>, source: &str) -> Vec<String> {
+    let Some(generic_type) = find_child_kind(left, "generic_type") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut cursor = generic_type.walk();
+    let children: Vec<Node<'_>> = generic_type.children(&mut cursor).collect();
+    for child in children {
+        if child.kind() != "type_parameter" {
+            continue;
+        }
+        let text = normalized_text(child, source);
+        let trimmed = text
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+fn signature_tokens(node: Node<'_>, source: &str) -> Vec<Token> {
     let mut out = Vec::new();
     for child in all_children(node) {
         if child.kind() == "async" {
@@ -282,68 +498,32 @@ fn signature_tokens(node: Node<'_>, decorators: &[Node<'_>], source: &str) -> Ve
             out.extend(collect_tokens(child, source, &TokenOptions::NONE));
         }
     }
-    for decorator in decorators {
-        out.extend(collect_tokens(*decorator, source, &TokenOptions::NONE));
-    }
     out
 }
 
-fn class_signature_tokens(node: Node<'_>, decorators: &[Node<'_>], source: &str) -> Vec<Token> {
+fn class_signature_tokens(node: Node<'_>, source: &str) -> Vec<Token> {
     let mut out = Vec::new();
     for field in ["type_parameters", "superclasses"] {
         if let Some(child) = node.child_by_field_name(field) {
             out.extend(collect_tokens(child, source, &TokenOptions::NONE));
         }
     }
-    for decorator in decorators {
-        out.extend(collect_tokens(*decorator, source, &TokenOptions::NONE));
-    }
     out
 }
 
-fn function_signature_text(
-    name: &str,
-    node: Node<'_>,
-    decorators: &[Node<'_>],
-    source: &str,
-) -> String {
+fn function_signature_text(name: &str, node: Node<'_>, source: &str) -> String {
     let is_async = all_children(node).iter().any(|n| n.kind() == "async");
     let type_params = field_text(node, "type_parameters", source).unwrap_or("");
     let params = field_text(node, "parameters", source).unwrap_or("()");
     let ret = field_text(node, "return_type", source).unwrap_or("");
-    let dec = decorators
-        .iter()
-        .map(|d| node_text(*d, source))
-        .collect::<Vec<_>>()
-        .join(" ");
     let async_prefix = if is_async { "async " } else { "" };
-    let core = format!("{async_prefix}{name}{type_params}{params}{ret}");
-    if dec.is_empty() {
-        core
-    } else {
-        format!("{dec} {core}")
-    }
+    format!("{async_prefix}{name}{type_params}{params}{ret}")
 }
 
-fn class_signature_text(
-    name: &str,
-    node: Node<'_>,
-    decorators: &[Node<'_>],
-    source: &str,
-) -> String {
+fn class_signature_text(name: &str, node: Node<'_>, source: &str) -> String {
     let type_params = field_text(node, "type_parameters", source).unwrap_or("");
     let supers = field_text(node, "superclasses", source).unwrap_or("");
-    let dec = decorators
-        .iter()
-        .map(|d| node_text(*d, source))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let core = format!("class {name}{type_params}{supers}");
-    if dec.is_empty() {
-        core
-    } else {
-        format!("{dec} {core}")
-    }
+    format!("class {name}{type_params}{supers}")
 }
 
 fn collect_decorators(node: Node<'_>) -> Vec<Node<'_>> {
@@ -518,3 +698,50 @@ fn qualify(parent: Option<&str>, name: &str) -> String {
         None => name.to_string(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Adapter registration
+// ---------------------------------------------------------------------------
+
+pub(crate) struct PythonAdapter;
+
+impl LanguageAdapter for PythonAdapter {
+    fn language(&self) -> Language {
+        Language::Python
+    }
+
+    fn grammar(&self) -> tree_sitter::Language {
+        tree_sitter_python::LANGUAGE.into()
+    }
+
+    fn parse(&self, path: &str, source: &str) -> FileUnit {
+        parse(path, source)
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+}
+
+const CAPABILITIES: Capabilities = Capabilities {
+    functions: Support::Full,
+    methods: Support::Full,
+    classes: Support::Full,
+    interfaces: Support::NotApplicable,
+    enums: Support::NotApplicable,
+    // PEP 695 `type X[T] = ...` statements are extracted; legacy
+    // assignment/`TypeVar` aliases are not distinguished from values.
+    type_aliases: Support::Partial,
+    constructors: Support::Full,
+    fields: Support::Full,
+    // Module-level plain-identifier assignments only; assignments inside
+    // compound statements and destructuring targets are not declarations.
+    constants: Support::Partial,
+    modules: Support::NotApplicable,
+    macros: Support::NotApplicable,
+    decorators: Support::Full,
+    // PEP 695 `type_parameters` only; `TypeVar`/`Generic[...]` are not
+    // structured metadata.
+    generics: Support::Partial,
+    containers: Support::NotApplicable,
+};

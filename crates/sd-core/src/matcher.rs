@@ -3,9 +3,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{json, Value};
 
 use crate::hash::{hash_tokens, jaccard_sorted, name_similarity};
-use crate::model::{FileUnit, ParseQuality, Symbol, SymbolKind, Token};
+use crate::model::{
+    Container, ContainerKind, ContainerOrigin, FileUnit, ParseQuality, Symbol, SymbolKind, Token,
+};
 use crate::schema::{
-    Change, ChangeType, ConfidenceBucket, FileChange, FileChangeType, Location, Options,
+    Change, ChangeType, ConfidenceBucket, ContainerChange, FileChange, FileChangeType, Location,
+    Options,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,6 +59,7 @@ impl MatchContext {
 #[derive(Clone, Debug, Default)]
 pub struct MatcherResult {
     pub changes: Vec<Change>,
+    pub container_changes: Vec<ContainerChange>,
     pub file_changes: Vec<FileChange>,
 }
 
@@ -70,12 +74,34 @@ pub fn diff_units(old: &FileUnit, new: &FileUnit, options: &Options) -> MatcherR
     if old.path != new.path && !old.path.is_empty() && !new.path.is_empty() {
         context.add_file_move(&old.path, &new.path, 1.0);
     }
-    diff_symbols(&old.symbols, &new.symbols, options, &context)
+    diff_symbols_with_containers(
+        &old.symbols,
+        &new.symbols,
+        &old.containers,
+        &new.containers,
+        options,
+        &context,
+    )
 }
 
 pub fn diff_symbols(
     old_symbols: &[Symbol],
     new_symbols: &[Symbol],
+    options: &Options,
+    context: &MatchContext,
+) -> MatcherResult {
+    diff_symbols_with_containers(old_symbols, new_symbols, &[], &[], options, context)
+}
+
+/// Diff two sides where the caller aggregated symbols and containers from more
+/// than one file (the git path). Symbol and container identity is
+/// file-qualified, so aggregation is safe.
+#[allow(clippy::too_many_arguments)]
+pub fn diff_symbols_with_containers(
+    old_symbols: &[Symbol],
+    new_symbols: &[Symbol],
+    old_containers: &[Container],
+    new_containers: &[Container],
     options: &Options,
     context: &MatchContext,
 ) -> MatcherResult {
@@ -132,9 +158,18 @@ pub fn diff_symbols(
 
     let rename_map = build_rename_map(old_symbols, new_symbols, &pairs);
     let parent_move_map = build_parent_move_map(old_symbols, new_symbols, &pairs);
+    let container_match = match_containers(
+        old_containers,
+        new_containers,
+        &rename_map,
+        context,
+        old_symbols,
+        new_symbols,
+    );
 
     let mut result = MatcherResult {
         changes: Vec::new(),
+        container_changes: container_match.changes.clone(),
         file_changes: context.file_changes.clone(),
     };
 
@@ -157,6 +192,7 @@ pub fn diff_symbols(
         let name_changed = old_sym.name != new_sym.name;
         let parent_changed = old_sym.parent != new_sym.parent;
         let file_changed = old_sym.file != new_sym.file;
+        let metadata_changed = old_sym.metadata != new_sym.metadata;
         let moved_with_file = context
             .file_moves
             .get(&old_sym.file)
@@ -167,16 +203,26 @@ pub fn diff_symbols(
                 .get(old_sym.parent.as_deref().unwrap_or(""))
                 .map(|new_parent| Some(new_parent.as_str()) == new_sym.parent.as_deref())
                 .unwrap_or(false);
+        let container_move = container_match.membership_move(old_sym, new_sym);
+        let moved_with_container = container_move.is_some();
 
-        // A pure file move or a parent move explains the container change.
-        // The symbol itself is not a move; if its body changed, it is a
-        // modify attached to the moved container.
-        let only_file_move = moved_with_file && !parent_changed;
-        if only_file_move || moved_with_parent {
-            if !sig_changed && !body_changed && !name_changed {
+        // A module/namespace declaration is represented by its container
+        // change; the declaration symbol must not duplicate it.
+        if matches!(old_sym.kind, SymbolKind::Module)
+            && declares_container(old_sym, new_sym, old_containers, new_containers)
+        {
+            continue;
+        }
+
+        // A pure file move, parent move or container move explains the
+        // container change; the symbol itself is not a move.
+        let only_file_move = moved_with_file && !parent_changed && !moved_with_container;
+        if only_file_move || moved_with_parent || moved_with_container {
+            if !sig_changed && !body_changed && !name_changed && !metadata_changed {
                 continue;
             }
-            let change_type = if name_changed && !sig_changed && !body_changed {
+            let change_type = if name_changed && !sig_changed && !body_changed && !metadata_changed
+            {
                 ChangeType::Rename
             } else {
                 ChangeType::Modify
@@ -187,6 +233,15 @@ pub fn diff_symbols(
             }
             if moved_with_parent {
                 attributes.insert("moved_with_parent".to_string(), Value::Bool(true));
+            }
+            if let Some((old_container, new_container)) = &container_move {
+                attributes.insert(
+                    "moved_with_container".to_string(),
+                    json!({
+                        "before": old_container.clone(),
+                        "after": new_container.clone(),
+                    }),
+                );
             }
             if name_changed {
                 attributes.insert(
@@ -201,6 +256,7 @@ pub fn diff_symbols(
                 sig_changed,
                 body_changed,
                 name_changed,
+                metadata_changed,
                 evidence,
                 confidence_for(pair, old_sym, new_sym),
                 pair.ambiguous,
@@ -210,7 +266,11 @@ pub fn diff_symbols(
         }
 
         let moved = file_changed || parent_changed;
-        let change_type = match (moved, name_changed, sig_changed || body_changed) {
+        let change_type = match (
+            moved,
+            name_changed,
+            sig_changed || body_changed || metadata_changed,
+        ) {
             (true, _, false) => Some(ChangeType::Move),
             (true, _, true) => Some(ChangeType::Move),
             (false, true, false) => Some(ChangeType::Rename),
@@ -238,6 +298,7 @@ pub fn diff_symbols(
             sig_changed,
             body_changed,
             name_changed,
+            metadata_changed,
             evidence,
             confidence_for(pair, old_sym, new_sym),
             pair.ambiguous,
@@ -246,24 +307,92 @@ pub fn diff_symbols(
     }
 
     for (idx, sym) in old_symbols.iter().enumerate() {
-        if old_used[idx] {
+        if old_used[idx] || suppressed_declaration(sym, old_containers, new_containers) {
             continue;
         }
         result.changes.push(removed_change(sym));
     }
     for (idx, sym) in new_symbols.iter().enumerate() {
-        if new_used[idx] {
+        if new_used[idx] || suppressed_declaration(sym, old_containers, new_containers) {
             continue;
         }
         result.changes.push(added_change(sym));
     }
 
     cap_degraded(&mut result.changes, context);
+    cap_degraded_containers(&mut result.container_changes, context);
     sort_changes(&mut result.changes);
+    sort_container_changes(&mut result.container_changes);
     result
 }
 
+/// A module/namespace declaration symbol is suppressed when a matching
+/// container exists on either side: the container layer owns the change,
+/// including its public visibility and ranges.
+fn suppressed_declaration(
+    sym: &Symbol,
+    old_containers: &[Container],
+    new_containers: &[Container],
+) -> bool {
+    matches!(sym.kind, SymbolKind::Module)
+        && declaring_container(sym, old_containers, new_containers).is_some()
+}
+
+fn declares_container(
+    old: &Symbol,
+    new: &Symbol,
+    old_containers: &[Container],
+    new_containers: &[Container],
+) -> bool {
+    declaring_container(old, old_containers, new_containers).is_some()
+        || declaring_container(new, old_containers, new_containers).is_some()
+}
+
+fn declaring_container<'a>(
+    sym: &Symbol,
+    old_containers: &'a [Container],
+    new_containers: &'a [Container],
+) -> Option<&'a Container> {
+    if !matches!(sym.kind, SymbolKind::Module) {
+        return None;
+    }
+    old_containers
+        .iter()
+        .chain(new_containers.iter())
+        .find(|container| {
+            container.file == sym.file
+                && container.qualified_name == sym.qualified_name
+                && matches!(
+                    container.kind,
+                    ContainerKind::Module | ContainerKind::Namespace
+                )
+        })
+}
+
 fn cap_degraded(changes: &mut [Change], context: &MatchContext) {
+    if context.degraded_files.is_empty() {
+        return;
+    }
+    for change in changes {
+        let degraded = change
+            .old
+            .as_ref()
+            .map(|location| context.degraded_files.contains(&location.file))
+            .unwrap_or(false)
+            || change
+                .new
+                .as_ref()
+                .map(|location| context.degraded_files.contains(&location.file))
+                .unwrap_or(false);
+        if degraded {
+            change.confidence = change.confidence.min(0.69);
+            change.confidence_bucket = Some(ConfidenceBucket::from_score(change.confidence));
+            push_once(&mut change.evidence, "parse_degraded");
+        }
+    }
+}
+
+fn cap_degraded_containers(changes: &mut [ContainerChange], context: &MatchContext) {
     if context.degraded_files.is_empty() {
         return;
     }
@@ -367,6 +496,8 @@ fn match_exact_body(
         }
         by_body.entry(sym.body_hash).or_default().push(idx);
     }
+    let old_children = child_names_by_parent(old);
+    let new_children = child_names_by_parent(new);
     for (old_idx, old_sym) in old.iter().enumerate() {
         let min_body_tokens = if matches!(
             old_sym.kind,
@@ -376,6 +507,8 @@ fn match_exact_body(
                 | SymbolKind::Enum
                 | SymbolKind::TypeAlias
                 | SymbolKind::Module
+                | SymbolKind::Const
+                | SymbolKind::Var
         ) {
             1
         } else {
@@ -393,14 +526,26 @@ fn match_exact_body(
             .filter(|idx| !new_used[*idx])
             .filter(|idx| new[*idx].kind == old_sym.kind)
             .collect();
-        let ambiguous = viable.len() > 1;
-        let candidate = viable.iter().copied().max_by_key(|idx| {
-            let sym = &new[*idx];
+        let score_of = |idx: usize| {
+            let sym = &new[idx];
             let same_name = sym.name == old_sym.name;
             let same_scope = sym.parent == old_sym.parent;
             let same_file = sym.file == old_sym.file;
-            (same_name, same_scope, same_file)
-        });
+            let child_overlap = child_overlap(
+                &old_children,
+                &new_children,
+                &old_sym.qualified_name,
+                &sym.qualified_name,
+            );
+            (child_overlap, same_name, same_scope, same_file)
+        };
+        let best_score = viable.iter().map(|idx| score_of(*idx)).max();
+        let ambiguous = viable
+            .iter()
+            .filter(|idx| Some(score_of(**idx)) == best_score)
+            .count()
+            > 1;
+        let candidate = viable.iter().copied().max_by_key(|idx| score_of(*idx));
         if let Some(new_idx) = candidate {
             let sym = &new[new_idx];
             let score = if sym.name == old_sym.name && sym.signature_hash == old_sym.signature_hash
@@ -420,6 +565,28 @@ fn match_exact_body(
             new_used[new_idx] = true;
         }
     }
+}
+
+fn child_names_by_parent(symbols: &[Symbol]) -> HashMap<&str, HashSet<&str>> {
+    let mut out: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for symbol in symbols {
+        if let Some(parent) = symbol.parent.as_deref() {
+            out.entry(parent).or_default().insert(symbol.name.as_str());
+        }
+    }
+    out
+}
+
+fn child_overlap(
+    old_children: &HashMap<&str, HashSet<&str>>,
+    new_children: &HashMap<&str, HashSet<&str>>,
+    old_parent: &str,
+    new_parent: &str,
+) -> usize {
+    let empty = HashSet::new();
+    let old_names = old_children.get(old_parent).unwrap_or(&empty);
+    let new_names = new_children.get(new_parent).unwrap_or(&empty);
+    old_names.intersection(new_names).count()
 }
 
 fn match_fuzzy(
@@ -650,6 +817,569 @@ fn match_children_of_moved_parents(
     }
 }
 
+/// Container matching state. `map` and `moved` are used to decide whether a
+/// declaration moved with its container, so the same container is not reported
+/// once per child.
+#[derive(Clone, Debug, Default)]
+struct ContainerMatch {
+    /// old container id -> new container id for every matched container.
+    map: HashMap<String, String>,
+    /// old container ids whose scope location, name or origin changed. Symbols
+    /// inside these containers moved with them.
+    moved: HashSet<String>,
+    /// old container ids that produced a container change.
+    changed: HashSet<String>,
+    /// old container id -> (old display name, new display name) for symbols
+    /// that moved with the container.
+    display: HashMap<String, (String, String)>,
+    changes: Vec<ContainerChange>,
+}
+
+impl ContainerMatch {
+    fn membership_move(&self, old: &Symbol, new: &Symbol) -> Option<(String, String)> {
+        let old_container = old.container.as_deref()?;
+        let new_container = new.container.as_deref()?;
+        if self.map.get(old_container).map(String::as_str) != Some(new_container) {
+            return None;
+        }
+        if !self.moved.contains(old_container) {
+            return None;
+        }
+        self.display.get(old_container).cloned()
+    }
+}
+
+fn emits_container_changes(kind: ContainerKind) -> bool {
+    // A Rust trait is an `Interface` symbol, so its declaration change is
+    // reported in `changes`; the trait container itself is only a scope.
+    !matches!(kind, ContainerKind::Trait)
+}
+
+fn renamed(name: &str, rename_map: &HashMap<String, String>) -> String {
+    rename_map
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn effective_origin(
+    origin: &ContainerOrigin,
+    rename_map: &HashMap<String, String>,
+) -> ContainerOrigin {
+    match origin {
+        ContainerOrigin::Trait(name) => ContainerOrigin::Trait(renamed(name, rename_map)),
+        other => other.clone(),
+    }
+}
+
+fn container_depths(containers: &[Container]) -> HashMap<String, usize> {
+    let by_id: HashMap<&str, &Container> = containers.iter().map(|c| (c.id.as_str(), c)).collect();
+    let mut depths = HashMap::new();
+    for container in containers {
+        let mut depth = 0usize;
+        let mut current = container;
+        while let Some(parent) = current.parent.as_deref().and_then(|id| by_id.get(id)) {
+            depth += 1;
+            current = parent;
+            if depth > 64 {
+                break;
+            }
+        }
+        depths.insert(container.id.clone(), depth);
+    }
+    depths
+}
+
+/// Names of all declarations below each container (including nested
+/// containers). Used to pair a renamed namespace with the namespace that still
+/// holds the same declarations.
+fn subtree_names(symbols: &[Symbol], containers: &[Container]) -> HashMap<String, HashSet<String>> {
+    let by_id: HashMap<&str, &Container> = containers.iter().map(|c| (c.id.as_str(), c)).collect();
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+    for symbol in symbols {
+        let Some(mut current) = symbol.container.as_deref() else {
+            continue;
+        };
+        let mut guard = 0usize;
+        loop {
+            out.entry(current.to_string())
+                .or_default()
+                .insert(symbol.name.clone());
+            let Some(container) = by_id.get(current) else {
+                break;
+            };
+            let Some(parent) = container.parent.as_deref() else {
+                break;
+            };
+            current = parent;
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn subtree_overlap(
+    old_subtree: &HashMap<String, HashSet<String>>,
+    new_subtree: &HashMap<String, HashSet<String>>,
+    old_id: &str,
+    new_id: &str,
+) -> usize {
+    let empty = HashSet::new();
+    let old_names = old_subtree.get(old_id).unwrap_or(&empty);
+    let new_names = new_subtree.get(new_id).unwrap_or(&empty);
+    old_names.intersection(new_names).count()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn match_containers(
+    old: &[Container],
+    new: &[Container],
+    rename_map: &HashMap<String, String>,
+    context: &MatchContext,
+    old_symbols: &[Symbol],
+    new_symbols: &[Symbol],
+) -> ContainerMatch {
+    let mut out = ContainerMatch::default();
+    if old.is_empty() && new.is_empty() {
+        return out;
+    }
+    let old_subtree = subtree_names(old_symbols, old);
+    let new_subtree = subtree_names(new_symbols, new);
+    let old_depths = container_depths(old);
+    let mut old_order: Vec<&Container> = old.iter().collect();
+    old_order.sort_by(|a, b| {
+        old_depths
+            .get(&a.id)
+            .cmp(&old_depths.get(&b.id))
+            .then_with(|| a.range.start_line.cmp(&b.range.start_line))
+    });
+
+    let mut used_new: HashSet<String> = HashSet::new();
+    for old_c in old_order {
+        let expected_parent: Option<String> = match &old_c.parent {
+            None => None,
+            Some(parent_id) => match out.map.get(parent_id) {
+                Some(mapped) => Some(mapped.clone()),
+                // The parent container was not matched, so this container is
+                // reported as removed together with its parent.
+                None => continue,
+            },
+        };
+        let old_name = renamed(&old_c.name, rename_map);
+        let old_origin = effective_origin(&old_c.origin, rename_map);
+
+        let mut exact: Vec<&Container> = Vec::new();
+        for new_c in new {
+            if used_new.contains(&new_c.id) || new_c.kind != old_c.kind {
+                continue;
+            }
+            if new_c.parent != expected_parent {
+                continue;
+            }
+            if renamed(&new_c.name, rename_map) != old_name {
+                continue;
+            }
+            if effective_origin(&new_c.origin, rename_map) != old_origin {
+                continue;
+            }
+            exact.push(new_c);
+        }
+
+        // An impl origin change pairs an inherent impl with a trait impl (or
+        // one trait impl with another) for the same target and parent.
+        let mut origin_candidates: Vec<&Container> = Vec::new();
+        if exact.is_empty() && old_c.kind == ContainerKind::Impl {
+            for new_c in new {
+                if used_new.contains(&new_c.id) || new_c.kind != ContainerKind::Impl {
+                    continue;
+                }
+                if new_c.parent != expected_parent {
+                    continue;
+                }
+                if renamed(&new_c.name, rename_map) != old_name {
+                    continue;
+                }
+                let new_origin = effective_origin(&new_c.origin, rename_map);
+                if new_origin == old_origin {
+                    continue;
+                }
+                if subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &new_c.id) > 0 {
+                    origin_candidates.push(new_c);
+                }
+            }
+        }
+
+        // A renamed namespace/module/extension keeps the declarations below
+        // it; use that to pair the container when the declaration symbol did
+        // not provide a rename.
+        let mut rename_candidates: Vec<&Container> = Vec::new();
+        if exact.is_empty()
+            && matches!(
+                old_c.kind,
+                ContainerKind::Namespace | ContainerKind::Module | ContainerKind::Extension
+            )
+        {
+            for new_c in new {
+                if used_new.contains(&new_c.id) || new_c.kind != old_c.kind {
+                    continue;
+                }
+                if new_c.parent != expected_parent {
+                    continue;
+                }
+                if subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &new_c.id) > 0 {
+                    rename_candidates.push(new_c);
+                }
+            }
+        }
+
+        let mut candidate: Option<(Vec<&Container>, &str)> = None;
+        if !exact.is_empty() {
+            candidate = Some((exact, "exact"));
+        } else if !origin_candidates.is_empty() {
+            candidate = Some((origin_candidates, "origin"));
+        } else if !rename_candidates.is_empty() {
+            candidate = Some((rename_candidates, "rename"));
+        }
+        let Some((mut candidates, stage)) = candidate else {
+            continue;
+        };
+
+        candidates.sort_by(|a, b| {
+            let a_overlap = subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &a.id);
+            let b_overlap = subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &b.id);
+            b_overlap
+                .cmp(&a_overlap)
+                .then_with(|| (a.file == old_c.file).cmp(&(b.file == old_c.file)))
+                .then_with(|| {
+                    old_c
+                        .range
+                        .start_line
+                        .abs_diff(a.range.start_line)
+                        .cmp(&old_c.range.start_line.abs_diff(b.range.start_line))
+                })
+        });
+        let top_overlap = subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &candidates[0].id);
+        let tied = candidates
+            .iter()
+            .filter(|candidate| {
+                subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &candidate.id) == top_overlap
+            })
+            .count();
+        let ambiguous = tied > 1;
+        let new_c = candidates[0];
+        used_new.insert(new_c.id.clone());
+        out.map.insert(old_c.id.clone(), new_c.id.clone());
+
+        let origin_changed = effective_origin(&old_c.origin, rename_map)
+            != effective_origin(&new_c.origin, rename_map);
+        let signature_changed = container_signature_changed(old_c, new_c, rename_map);
+        let name_changed = old_c.name != new_c.name;
+        let qualified_changed = old_c.qualified_name != new_c.qualified_name;
+        let file_changed = old_c.file != new_c.file;
+        let file_moved_with_context = file_changed
+            && context
+                .file_moves
+                .get(&old_c.file)
+                .map(|moved_to| moved_to == &new_c.file)
+                .unwrap_or(false);
+        let parent_moved = old_c
+            .parent
+            .as_deref()
+            .map(|parent| out.moved.contains(parent))
+            .unwrap_or(false);
+        let structurally_moved = file_changed || qualified_changed || origin_changed;
+        if structurally_moved {
+            out.moved.insert(old_c.id.clone());
+            out.display.insert(
+                old_c.id.clone(),
+                (old_c.display_name(), new_c.display_name()),
+            );
+        }
+
+        if !emits_container_changes(old_c.kind) {
+            continue;
+        }
+        // Renaming an impl target or an extension target is explained by the
+        // renamed type symbol itself, so report the type change, not a second
+        // container change.
+        let rename_explained_by_symbol = name_changed
+            && matches!(old_c.kind, ContainerKind::Impl | ContainerKind::Extension)
+            && rename_map.contains_key(&old_c.name);
+
+        let aspects: Vec<&str> = {
+            let mut aspects = Vec::new();
+            if origin_changed {
+                aspects.push("origin");
+            }
+            if signature_changed {
+                aspects.push("signature");
+            }
+            aspects
+        };
+        let (change_kind, evidence, confidence): (Option<ChangeType>, Vec<&str>, f64) =
+            if name_changed && !rename_explained_by_symbol {
+                (
+                    Some(ChangeType::Rename),
+                    vec!["container_renamed"],
+                    if stage == "exact" { 0.95 } else { 0.80 },
+                )
+            } else if file_changed && !file_moved_with_context {
+                (
+                    Some(ChangeType::Move),
+                    vec!["container_moved", "different_file"],
+                    0.95,
+                )
+            } else if qualified_changed && !parent_moved && !name_changed {
+                (
+                    Some(ChangeType::Move),
+                    vec!["container_moved", "different_scope"],
+                    0.90,
+                )
+            } else if origin_changed || signature_changed {
+                (
+                    Some(ChangeType::Modify),
+                    vec![if origin_changed {
+                        "container_origin_changed"
+                    } else {
+                        "container_signature_changed"
+                    }],
+                    0.94,
+                )
+            } else {
+                (None, Vec::new(), 1.0)
+            };
+
+        let Some(change_kind) = change_kind else {
+            continue;
+        };
+        out.changed.insert(old_c.id.clone());
+        let mut attributes = BTreeMap::new();
+        let is_public = old_c.is_public || new_c.is_public;
+        attributes.insert("public".to_string(), Value::Bool(is_public));
+        let breaking = is_public
+            && match change_kind {
+                ChangeType::Remove | ChangeType::Rename => true,
+                ChangeType::Modify => true,
+                // A move is only breaking when the moved container itself also
+                // changed its origin or signature.
+                ChangeType::Move => origin_changed || signature_changed,
+                ChangeType::Add => false,
+            };
+        attributes.insert("breaking".to_string(), Value::Bool(breaking));
+        if name_changed {
+            attributes.insert(
+                "renamed_from".to_string(),
+                Value::String(old_c.name.clone()),
+            );
+        }
+        if !aspects.is_empty() {
+            attributes.insert(
+                "aspects".to_string(),
+                Value::Array(
+                    aspects
+                        .iter()
+                        .map(|aspect| Value::String((*aspect).to_string()))
+                        .collect(),
+                ),
+            );
+        }
+        if origin_changed {
+            attributes.insert(
+                "origin".to_string(),
+                json!({
+                    "before": old_c.origin_label(),
+                    "after": new_c.origin_label(),
+                }),
+            );
+        }
+        if signature_changed {
+            attributes.insert(
+                "signature".to_string(),
+                json!({
+                    "before": old_c.signature_text.clone(),
+                    "after": new_c.signature_text.clone(),
+                }),
+            );
+        }
+        let children = old_subtree
+            .get(&old_c.id)
+            .map(|names| names.len())
+            .unwrap_or(0);
+        attributes.insert("moved_children".to_string(), Value::Number(children.into()));
+        if ambiguous {
+            attributes.insert("ambiguous".to_string(), Value::Bool(true));
+        }
+        let mut evidence: Vec<String> = evidence.into_iter().map(str::to_string).collect();
+        if stage == "rename" {
+            push_once(&mut evidence, "similar_children");
+        }
+        if rename_explained_by_symbol {
+            push_once(&mut evidence, "symbol_rename");
+        }
+        if file_moved_with_context {
+            push_once(&mut evidence, "moved_with_file");
+        }
+        if signature_changed {
+            push_once(&mut evidence, "container_signature_changed");
+        }
+        if origin_changed {
+            push_once(&mut evidence, "container_origin_changed");
+        }
+        if ambiguous {
+            push_once(&mut evidence, "ambiguous_candidates");
+        }
+        let confidence = if ambiguous {
+            confidence.min(0.84)
+        } else {
+            confidence
+        };
+        out.changes.push(build_container_change(
+            change_kind,
+            Some(old_c),
+            Some(new_c),
+            evidence,
+            confidence,
+            attributes,
+        ));
+    }
+
+    // Added and removed containers. A nested container is covered by its
+    // added/removed parent, so only the outermost one is reported.
+    let removed: HashSet<&str> = old
+        .iter()
+        .filter(|container| !out.map.contains_key(&container.id))
+        .map(|container| container.id.as_str())
+        .collect();
+    let added: HashSet<&str> = new
+        .iter()
+        .filter(|container| !used_new.contains(&container.id))
+        .map(|container| container.id.as_str())
+        .collect();
+
+    for container in old {
+        if out.map.contains_key(&container.id) || !emits_container_changes(container.kind) {
+            continue;
+        }
+        if container
+            .parent
+            .as_deref()
+            .map(|parent| removed.contains(parent))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let mut attributes = BTreeMap::new();
+        attributes.insert("public".to_string(), Value::Bool(container.is_public));
+        attributes.insert("breaking".to_string(), Value::Bool(container.is_public));
+        let children = old_subtree
+            .get(&container.id)
+            .map(|names| names.len())
+            .unwrap_or(0);
+        attributes.insert("moved_children".to_string(), Value::Number(children.into()));
+        out.changes.push(build_container_change(
+            ChangeType::Remove,
+            Some(container),
+            None,
+            vec!["removed_container".to_string()],
+            1.0,
+            attributes,
+        ));
+    }
+    for container in new {
+        if used_new.contains(&container.id) || !emits_container_changes(container.kind) {
+            continue;
+        }
+        if container
+            .parent
+            .as_deref()
+            .map(|parent| added.contains(parent))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let mut attributes = BTreeMap::new();
+        attributes.insert("public".to_string(), Value::Bool(container.is_public));
+        attributes.insert("breaking".to_string(), Value::Bool(false));
+        out.changes.push(build_container_change(
+            ChangeType::Add,
+            None,
+            Some(container),
+            vec!["new_container".to_string()],
+            1.0,
+            attributes,
+        ));
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_container_change(
+    kind: ChangeType,
+    old: Option<&Container>,
+    new: Option<&Container>,
+    evidence: Vec<String>,
+    confidence: f64,
+    attributes: BTreeMap<String, Value>,
+) -> ContainerChange {
+    let location = |container: &Container| Location {
+        file: container.file.clone(),
+        qualified_name: container.qualified_name.clone(),
+        range: container.range,
+    };
+    // Added containers exist only on the new side; removed containers only on
+    // the old side. Alterations have both.
+    let (old_location, new_location) = (old.map(location), new.map(location));
+    // The local identity: target type for impl/extension, local name for
+    // namespaces/modules. The full scope is in `old`/`new.qualified_name` and
+    // the trait origin is in `attributes.origin`.
+    let container = new.or(old).expect("container change needs a container");
+    let name = container.name.clone();
+    let id = format!(
+        "ctr_{}",
+        short_hash(&format!(
+            "{}:{}:{}:{}",
+            kind.as_str(),
+            old.map(|old| old.id.as_str()).unwrap_or(""),
+            new.map(|new| new.id.as_str()).unwrap_or(""),
+            container.qualified_name
+        ))
+    );
+    ContainerChange {
+        id,
+        kind,
+        container_kind: container.kind,
+        name,
+        old: old_location,
+        new: new_location,
+        confidence,
+        confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
+        evidence,
+        attributes,
+    }
+}
+
+fn sort_container_changes(changes: &mut [ContainerChange]) {
+    changes.sort_by(|a, b| {
+        let a_loc = a.new.as_ref().or(a.old.as_ref());
+        let b_loc = b.new.as_ref().or(b.old.as_ref());
+        let a_file = a_loc.map(|l| l.file.as_str()).unwrap_or("");
+        let b_file = b_loc.map(|l| l.file.as_str()).unwrap_or("");
+        a_file
+            .cmp(b_file)
+            .then_with(|| {
+                a_loc
+                    .map(|l| l.range.start_line)
+                    .unwrap_or(0)
+                    .cmp(&b_loc.map(|l| l.range.start_line).unwrap_or(0))
+            })
+            .then_with(|| a.container_kind.as_str().cmp(b.container_kind.as_str()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+}
+
 fn choose_candidate(
     old_sym: &Symbol,
     new: &[Symbol],
@@ -723,6 +1453,23 @@ fn build_parent_move_map(
         }
     }
     map
+}
+
+fn container_signature_changed(
+    old: &Container,
+    new: &Container,
+    rename_map: &HashMap<String, String>,
+) -> bool {
+    if old.signature_hash == new.signature_hash {
+        return false;
+    }
+    if rename_map.is_empty() {
+        return true;
+    }
+    let label = format!("container:{}", old.kind.as_str());
+    let old_tokens = normalize_renames(&old.signature_tokens, rename_map, RenameSide::Old);
+    let new_tokens = normalize_renames(&new.signature_tokens, rename_map, RenameSide::New);
+    hash_tokens(&label, &old_tokens) != hash_tokens(&label, &new_tokens)
 }
 
 fn signature_change_status(
@@ -871,6 +1618,7 @@ fn confidence_for(pair: &Pair, old: &Symbol, new: &Symbol) -> f64 {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn build_change(
     kind: ChangeType,
     old: &Symbol,
@@ -878,6 +1626,7 @@ fn build_change(
     sig_changed: bool,
     body_changed: bool,
     name_changed: bool,
+    metadata_changed: bool,
     mut evidence: Vec<String>,
     confidence: f64,
     ambiguous: bool,
@@ -889,6 +1638,9 @@ fn build_change(
     }
     if body_changed {
         aspects.push("body");
+    }
+    if metadata_changed {
+        aspects.push("metadata");
     }
     if !aspects.is_empty() {
         attributes.insert(
@@ -909,6 +1661,29 @@ fn build_change(
                 "after": new.signature_text.clone(),
             }),
         );
+    }
+    if metadata_changed {
+        let mut metadata = serde_json::Map::new();
+        if old.metadata.decorators != new.metadata.decorators {
+            metadata.insert(
+                "decorators".to_string(),
+                json!({
+                    "before": old.metadata.decorators.clone(),
+                    "after": new.metadata.decorators.clone(),
+                }),
+            );
+        }
+        if old.metadata.generics != new.metadata.generics {
+            metadata.insert(
+                "generics".to_string(),
+                json!({
+                    "before": old.metadata.generics.clone(),
+                    "after": new.metadata.generics.clone(),
+                }),
+            );
+        }
+        attributes.insert("metadata".to_string(), Value::Object(metadata));
+        push_once(&mut evidence, "metadata_changed");
     }
     if name_changed {
         attributes.insert("renamed_from".to_string(), Value::String(old.name.clone()));
@@ -963,6 +1738,8 @@ fn is_breaking(kind: ChangeType, old: &Symbol, new: &Symbol, sig_changed: bool) 
                     | SymbolKind::Struct
                     | SymbolKind::Enum
                     | SymbolKind::TypeAlias
+                    | SymbolKind::Const
+                    | SymbolKind::Var
             )
         }
         ChangeType::Move => false,

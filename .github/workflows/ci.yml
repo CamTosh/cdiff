@@ -36,6 +36,8 @@ jobs:
         run: python3 bench/language_bench.py --check
       - name: Fixture corpus smoke benchmark
         run: python3 bench/fixture_bench.py --check
+      - name: Real-PR corpus precision/recall
+        run: python3 bench/pr_corpus.py --check
 
   windows:
     name: Test (windows-latest)
