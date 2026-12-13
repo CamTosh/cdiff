@@ -17,7 +17,7 @@ sd-cli/sd-http/sd-mcp ─> sd-format ─> sd-core
 | Crate | Responsibility | Must not contain |
 |---|---|---|
 | `sd-core` | Symbol model, normalization, matching, classification, request/response schema | Git access, CLI parsing, HTTP, MCP |
-| `sd-lang` | Tree-sitter adapters for TypeScript/TSX, Python, Go | Git access, transport |
+| `sd-lang` | Tree-sitter adapters for TS/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift | Git access, transport |
 | `sd-git` | Git connection: raw diff, `cat-file --batch`, worktree/index reads, commit metadata | Parsing, matching, output formatting |
 | `sd-engine` | Shared orchestration: resolve `DiffRequest`, parse, match, stats, commit | CLI arguments, HTTP, MCP, TOON/JSON rendering |
 | `sd-format` | JSON, TOON and text renderers | Git, parsing, matching |

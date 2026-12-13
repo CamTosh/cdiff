@@ -29,7 +29,7 @@ put in a pull-request description. A reviewer can focus on the semantic delta.
 - Executing code, builds or tests.
 - Replacing `git diff` for applying patches.
 - LLM-generated review comments inside the engine.
-- Every language in the first release.
+- Every language and every framework-specific construct in the first release.
 - Reconstructing every intermediate refactoring across a long history.
 
 “Semantic” means **structural plus reference-aware normalization**, not a proof
@@ -77,7 +77,7 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 | Crate | Responsibility |
 |---|---|
 | `sd-core` | Semantic model, normalization, matching, output schema |
-| `sd-lang` | tree-sitter adapters for TS/TSX, Python, Go |
+| `sd-lang` | tree-sitter adapters for TS/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift |
 | `sd-git` | Git object access, raw diff, worktree/index, commit metadata |
 | `sd-engine` | Shared orchestration: parse, match, stats, commit |
 | `sd-format` | JSON, TOON and text renderers |
@@ -121,7 +121,8 @@ Noise reduction is a first-class part of the pipeline:
 
 - local variable names are normalized;
 - parameter names are normalized where the language does not use them as
-  contract (TypeScript, Go), and preserved where they are contract (Python);
+  contract (TypeScript, Go, Rust, C, C++, Java, C#, PHP, Zig), and preserved
+  where they are contract (Python, Swift argument labels);
 - a moved file does not produce one move per child symbol;
 - a renamed class/type does not produce one move per method;
 - a renamed callee does not mark every caller as modified;
@@ -183,7 +184,8 @@ the git path. A 100-PR corpus with manual labels is the next evaluation step.
 4. Documentation and import/dependency changes.
 5. A content-addressed cache keyed by blob OID and extractor version.
 6. GitHub Action and MCP packaging.
-7. Additional languages after the three-language core is stable.
+7. Additional languages and deeper language-specific semantics after the current
+   eleven-language core is stable.
 
 ## 11. Risks
 

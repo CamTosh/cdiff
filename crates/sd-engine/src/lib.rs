@@ -418,6 +418,14 @@ fn default_path(language: Language) -> &'static str {
         Language::Tsx => "input.tsx",
         Language::Python => "input.py",
         Language::Go => "input.go",
+        Language::Rust => "input.rs",
+        Language::Php => "input.php",
+        Language::C => "input.c",
+        Language::Cpp => "input.cpp",
+        Language::Zig => "input.zig",
+        Language::Java => "input.java",
+        Language::CSharp => "input.cs",
+        Language::Swift => "input.swift",
     }
 }
 
@@ -513,7 +521,7 @@ pub fn language_from_str(value: &str) -> Result<Language, EngineError> {
     Language::from_str(value).map_err(|_| {
         EngineError::invalid(
             format!("unsupported language `{value}`"),
-            "Use typescript, tsx, python or go.",
+            "Use typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp or swift.",
         )
     })
 }

@@ -9,6 +9,14 @@ pub enum Language {
     Tsx,
     Python,
     Go,
+    Rust,
+    Php,
+    C,
+    Cpp,
+    Zig,
+    Java,
+    CSharp,
+    Swift,
 }
 
 impl Language {
@@ -18,6 +26,14 @@ impl Language {
             Language::Tsx => "tsx",
             Language::Python => "python",
             Language::Go => "go",
+            Language::Rust => "rust",
+            Language::Php => "php",
+            Language::C => "c",
+            Language::Cpp => "cpp",
+            Language::Zig => "zig",
+            Language::Java => "java",
+            Language::CSharp => "csharp",
+            Language::Swift => "swift",
         }
     }
 
@@ -31,6 +47,29 @@ impl Language {
             Some(Language::Python)
         } else if path.ends_with(".go") {
             Some(Language::Go)
+        } else if path.ends_with(".rs") {
+            Some(Language::Rust)
+        } else if path.ends_with(".php") || path.ends_with(".phtml") {
+            Some(Language::Php)
+        } else if path.ends_with(".c") || path.ends_with(".h") {
+            Some(Language::C)
+        } else if path.ends_with(".cc")
+            || path.ends_with(".cpp")
+            || path.ends_with(".cxx")
+            || path.ends_with(".hpp")
+            || path.ends_with(".hh")
+            || path.ends_with(".hxx")
+            || path.ends_with(".ipp")
+        {
+            Some(Language::Cpp)
+        } else if path.ends_with(".zig") {
+            Some(Language::Zig)
+        } else if path.ends_with(".java") {
+            Some(Language::Java)
+        } else if path.ends_with(".cs") {
+            Some(Language::CSharp)
+        } else if path.ends_with(".swift") {
+            Some(Language::Swift)
         } else {
             None
         }
@@ -46,8 +85,16 @@ impl std::str::FromStr for Language {
             "tsx" => Ok(Language::Tsx),
             "python" | "py" => Ok(Language::Python),
             "go" | "golang" => Ok(Language::Go),
+            "rust" | "rs" => Ok(Language::Rust),
+            "php" => Ok(Language::Php),
+            "c" => Ok(Language::C),
+            "cpp" | "c++" | "cxx" => Ok(Language::Cpp),
+            "zig" => Ok(Language::Zig),
+            "java" => Ok(Language::Java),
+            "csharp" | "c#" | "cs" => Ok(Language::CSharp),
+            "swift" => Ok(Language::Swift),
             other => Err(format!(
-                "unsupported language `{other}` (expected typescript, tsx, python or go)"
+                "unsupported language `{other}` (expected typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp or swift)"
             )),
         }
     }

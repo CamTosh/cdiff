@@ -27,7 +27,7 @@ Examples:
     name = "cdiff",
     version,
     about = "Semantic code diff",
-    long_about = "Semantic code diff for TypeScript/TSX, Python and Go.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch.",
+    long_about = "Semantic code diff for TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch.",
     after_help = AFTER_HELP,
     args_conflicts_with_subcommands = true
 )]
@@ -67,7 +67,7 @@ struct DiffArgs {
     #[arg(long)]
     new: Option<PathBuf>,
 
-    /// Language: typescript, tsx, python, go.
+    /// Language: typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift.
     #[arg(long)]
     language: Option<String>,
 
@@ -286,8 +286,9 @@ fn resolve_language(
 ) -> Result<Language, CliError> {
     if let Some(explicit) = explicit {
         return Language::from_str(explicit).map_err(|_| {
-            CliError::new(format!("unsupported language `{explicit}`"))
-                .with_hint("Use typescript, tsx, python or go.")
+            CliError::new(format!("unsupported language `{explicit}`")).with_hint(
+                "Use typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp or swift.",
+            )
         });
     }
     for path in [old_path, new_path].into_iter().flatten() {
@@ -296,8 +297,9 @@ fn resolve_language(
         }
     }
     Err(
-        CliError::new("cannot infer the language from the file extension")
-            .with_hint("Pass --language typescript|tsx|python|go."),
+        CliError::new("cannot infer the language from the file extension").with_hint(
+            "Pass --language typescript|tsx|python|go|rust|php|c|cpp|zig|java|csharp|swift.",
+        ),
     )
 }
 

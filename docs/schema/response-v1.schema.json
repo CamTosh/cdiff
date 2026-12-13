@@ -32,6 +32,14 @@
         "tsx",
         "python",
         "go",
+        "rust",
+        "php",
+        "c",
+        "cpp",
+        "zig",
+        "java",
+        "csharp",
+        "swift",
         "mixed"
       ],
       "description": "Language of the comparison, or `mixed` for a multi-language repository."

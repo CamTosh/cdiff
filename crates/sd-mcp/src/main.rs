@@ -148,7 +148,7 @@ fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "language": {"type": "string", "enum": ["typescript", "tsx", "python", "go"]},
+                    "language": {"type": "string", "enum": ["typescript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift"]},
                     "old": {"type": "string"},
                     "new": {"type": "string"},
                     "path": {"type": "string", "description": "Virtual file path used in locations."},
@@ -271,7 +271,7 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
                 Language::from_str(&required_string(arguments, "language")?).map_err(|_| {
                     EngineError::invalid(
                         "unsupported language",
-                        "Use typescript, tsx, python or go.",
+                        "Use typescript, tsx, python, go, rust, php, c, cpp, zig, java, csharp or swift.",
                     )
                 })?;
             RequestSource::Inline {

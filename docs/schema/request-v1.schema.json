@@ -42,7 +42,15 @@
             "typescript",
             "tsx",
             "python",
-            "go"
+            "go",
+            "rust",
+            "php",
+            "c",
+            "cpp",
+            "zig",
+            "java",
+            "csharp",
+            "swift"
           ],
           "description": "Language of both inline snippets."
         },

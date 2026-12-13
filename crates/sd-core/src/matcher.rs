@@ -351,7 +351,19 @@ fn match_exact_body(
         by_body.entry(sym.body_hash).or_default().push(idx);
     }
     for (old_idx, old_sym) in old.iter().enumerate() {
-        if old_used[old_idx] || old_sym.body_tokens.len() < 6 {
+        let min_body_tokens = if matches!(
+            old_sym.kind,
+            SymbolKind::Class
+                | SymbolKind::Interface
+                | SymbolKind::Struct
+                | SymbolKind::Enum
+                | SymbolKind::TypeAlias
+        ) {
+            2
+        } else {
+            6
+        };
+        if old_used[old_idx] || old_sym.body_tokens.len() < min_body_tokens {
             continue;
         }
         let Some(candidates) = by_body.get(&old_sym.body_hash) else {

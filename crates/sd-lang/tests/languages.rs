@@ -1,0 +1,397 @@
+use sd_core::diff_units;
+use sd_core::model::Language;
+use sd_core::schema::{ChangeType, Options};
+
+fn assert_function_rename(
+    language: Language,
+    path: &str,
+    old: &str,
+    new: &str,
+    from: &str,
+    to: &str,
+) {
+    let old_unit = sd_lang::parse(language, path, old);
+    let new_unit = sd_lang::parse(language, path, new);
+    let result = diff_units(&old_unit, &new_unit, &Options::default());
+    assert_eq!(
+        result.changes.len(),
+        1,
+        "{language:?}: expected one change, got {:?}",
+        result.changes
+    );
+    let change = &result.changes[0];
+    assert_eq!(change.kind, ChangeType::Rename, "{language:?}");
+    assert_eq!(change.name, to, "{language:?}");
+    assert!(
+        change.old.as_ref().unwrap().qualified_name.ends_with(from),
+        "{language:?}: {:?}",
+        change.old
+    );
+}
+
+#[test]
+fn rust_function_rename() {
+    assert_function_rename(
+        Language::Rust,
+        "lib.rs",
+        "pub fn fetch(id: u32) -> String { id.to_string() }",
+        "pub fn get(id: u32) -> String { id.to_string() }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn php_function_rename() {
+    assert_function_rename(
+        Language::Php,
+        "api.php",
+        "<?php\nfunction fetch(int $id): int { return $id; }",
+        "<?php\nfunction get(int $id): int { return $id; }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn c_function_rename() {
+    assert_function_rename(
+        Language::C,
+        "api.c",
+        "int fetch(int id) { return id; }",
+        "int get(int id) { return id; }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn cpp_function_rename() {
+    assert_function_rename(
+        Language::Cpp,
+        "api.cpp",
+        "int fetch(int id) { return id; }",
+        "int get(int id) { return id; }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn zig_function_rename() {
+    assert_function_rename(
+        Language::Zig,
+        "api.zig",
+        "pub fn fetch(id: i32) i32 { return id; }",
+        "pub fn get(id: i32) i32 { return id; }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn java_function_rename() {
+    assert_function_rename(
+        Language::Java,
+        "Api.java",
+        "class Api { String fetch(int id) { return String.valueOf(id); } }",
+        "class Api { String get(int id) { return String.valueOf(id); } }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn csharp_function_rename() {
+    assert_function_rename(
+        Language::CSharp,
+        "Api.cs",
+        "class Api { string Fetch(int id) { return id.ToString(); } }",
+        "class Api { string Get(int id) { return id.ToString(); } }",
+        "Fetch",
+        "Get",
+    );
+}
+
+#[test]
+fn swift_function_rename() {
+    assert_function_rename(
+        Language::Swift,
+        "Api.swift",
+        "func fetch(_ id: Int) -> Int { return id }",
+        "func get(_ id: Int) -> Int { return id }",
+        "fetch",
+        "get",
+    );
+}
+
+#[test]
+fn extracts_rust_methods_and_traits() {
+    let unit = sd_lang::parse(
+        Language::Rust,
+        "lib.rs",
+        "pub struct User;\nimpl User { pub fn new() -> Self { Self } }\npub trait Repo { fn find(&self); }",
+    );
+    let names: Vec<_> = unit
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    assert!(names.contains(&"User"), "{names:?}");
+    assert!(names.contains(&"User.new"), "{names:?}");
+    assert!(names.contains(&"Repo.find"), "{names:?}");
+}
+
+#[test]
+fn extracts_cpp_methods() {
+    let unit = sd_lang::parse(
+        Language::Cpp,
+        "user.cpp",
+        "namespace app { class User { public: int get() const; }; }",
+    );
+    let names: Vec<_> = unit
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    assert!(names.contains(&"app.User"), "{names:?}");
+    assert!(names.contains(&"app.User.get"), "{names:?}");
+}
+
+#[test]
+fn extracts_zig_containers() {
+    let unit = sd_lang::parse(
+        Language::Zig,
+        "user.zig",
+        "pub const User = struct { pub fn init() User { return .{}; } };",
+    );
+    let names: Vec<_> = unit
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    assert!(names.contains(&"User"), "{names:?}");
+    assert!(names.contains(&"User.init"), "{names:?}");
+}
+
+#[test]
+fn extracts_java_constructors_and_interfaces() {
+    let unit = sd_lang::parse(
+        Language::Java,
+        "Api.java",
+        "class Api { Api() {} } interface Repo { void save(); }",
+    );
+    let names: Vec<_> = unit
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    assert!(names.contains(&"Api.Api"), "{names:?}");
+    assert!(names.contains(&"Repo.save"), "{names:?}");
+}
+
+#[test]
+fn class_rename_across_languages() {
+    let cases = [
+        (
+            Language::Rust,
+            "lib.rs",
+            "pub struct User;",
+            "pub struct Account;",
+        ),
+        (
+            Language::C,
+            "user.c",
+            "struct User { int id; };",
+            "struct Account { int id; };",
+        ),
+        (
+            Language::Cpp,
+            "user.cpp",
+            "class User {};",
+            "class Account {};",
+        ),
+        (
+            Language::Java,
+            "User.java",
+            "class User {}",
+            "class Account {}",
+        ),
+        (
+            Language::CSharp,
+            "User.cs",
+            "class User {}",
+            "class Account {}",
+        ),
+        (
+            Language::Php,
+            "User.php",
+            "<?php class User {}",
+            "<?php class Account {}",
+        ),
+        (
+            Language::Swift,
+            "User.swift",
+            "class User {}",
+            "class Account {}",
+        ),
+        (
+            Language::Zig,
+            "user.zig",
+            "pub const User = struct {};",
+            "pub const Account = struct {};",
+        ),
+    ];
+
+    for (language, path, old, new) in cases {
+        let old_unit = sd_lang::parse(language, path, old);
+        let new_unit = sd_lang::parse(language, path, new);
+        let result = diff_units(&old_unit, &new_unit, &Options::default());
+        assert_eq!(
+            result.changes.len(),
+            1,
+            "{language:?}: {:?}",
+            result.changes
+        );
+        assert_eq!(result.changes[0].kind, ChangeType::Rename, "{language:?}");
+        assert_eq!(result.changes[0].name, "Account", "{language:?}");
+    }
+}
+
+#[test]
+fn formatting_is_noise_for_new_languages() {
+    let cases = [
+        (
+            Language::Rust,
+            "lib.rs",
+            "pub fn add(a:i32,b:i32)->i32{return a+b;}",
+            "pub fn add(\n  a: i32,\n  b: i32,\n) -> i32 {\n  // comment\n  return a + b;\n}",
+        ),
+        (
+            Language::Java,
+            "Api.java",
+            "class Api { int add(int a, int b) { return a + b; } }",
+            "class Api {\n  int add(int a, int b) {\n    // comment\n    return a + b;\n  }\n}",
+        ),
+        (
+            Language::C,
+            "api.c",
+            "int add(int a, int b) { return a + b; }",
+            "int add(int a, int b) {\n  // comment\n  return a + b;\n}",
+        ),
+    ];
+
+    for (language, path, old, new) in cases {
+        let old_unit = sd_lang::parse(language, path, old);
+        let new_unit = sd_lang::parse(language, path, new);
+        let result = diff_units(&old_unit, &new_unit, &Options::default());
+        assert!(
+            result.changes.is_empty(),
+            "{language:?}: {:?}",
+            result.changes
+        );
+    }
+}
+
+#[test]
+fn interface_method_rename_across_languages() {
+    let cases = [
+        (
+            Language::Java,
+            "Repo.java",
+            "interface Repo { void fetch(int id); }",
+            "interface Repo { void get(int id); }",
+        ),
+        (
+            Language::Cpp,
+            "repo.cpp",
+            "class Repo { public: int fetch(int id) const; };",
+            "class Repo { public: int get(int id) const; };",
+        ),
+        (
+            Language::Rust,
+            "repo.rs",
+            "trait Repo { fn fetch(&self, id: u32); }",
+            "trait Repo { fn get(&self, id: u32); }",
+        ),
+        (
+            Language::Swift,
+            "Repo.swift",
+            "protocol Repo { func fetch(_ id: Int) }",
+            "protocol Repo { func get(_ id: Int) }",
+        ),
+    ];
+
+    for (language, path, old, new) in cases {
+        let old_unit = sd_lang::parse(language, path, old);
+        let new_unit = sd_lang::parse(language, path, new);
+        let result = diff_units(&old_unit, &new_unit, &Options::default());
+        assert_eq!(
+            result.changes.len(),
+            1,
+            "{language:?}: {:?}",
+            result.changes
+        );
+        assert_eq!(result.changes[0].kind, ChangeType::Rename, "{language:?}");
+        assert_eq!(result.changes[0].name, "get", "{language:?}");
+    }
+}
+
+#[test]
+fn parameter_rename_is_noise_for_contract_free_languages() {
+    let cases = [
+        (
+            Language::Rust,
+            "lib.rs",
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }",
+            "pub fn add(x: i32, y: i32) -> i32 { x + y }",
+        ),
+        (
+            Language::C,
+            "add.c",
+            "int add(int a, int b) { return a + b; }",
+            "int add(int x, int y) { return x + y; }",
+        ),
+        (
+            Language::Cpp,
+            "add.cpp",
+            "int add(int a, int b) { return a + b; }",
+            "int add(int x, int y) { return x + y; }",
+        ),
+        (
+            Language::Java,
+            "Add.java",
+            "class Add { int add(int a, int b) { return a + b; } }",
+            "class Add { int add(int x, int y) { return x + y; } }",
+        ),
+        (
+            Language::CSharp,
+            "Add.cs",
+            "class Add { int Add(int a, int b) { return a + b; } }",
+            "class Add { int Add(int x, int y) { return x + y; } }",
+        ),
+        (
+            Language::Php,
+            "add.php",
+            "<?php function add(int $a, int $b): int { return $a + $b; }",
+            "<?php function add(int $x, int $y): int { return $x + $y; }",
+        ),
+        (
+            Language::Zig,
+            "add.zig",
+            "pub fn add(a: i32, b: i32) i32 { return a + b; }",
+            "pub fn add(x: i32, y: i32) i32 { return x + y; }",
+        ),
+    ];
+
+    for (language, path, old, new) in cases {
+        let old_unit = sd_lang::parse(language, path, old);
+        let new_unit = sd_lang::parse(language, path, new);
+        let result = diff_units(&old_unit, &new_unit, &Options::default());
+        assert!(
+            result.changes.is_empty(),
+            "{language:?}: {:?}",
+            result.changes
+        );
+    }
+}

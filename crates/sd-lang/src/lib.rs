@@ -1,3 +1,4 @@
+mod clike;
 mod common;
 mod go;
 mod python;
@@ -11,5 +12,13 @@ pub fn parse(language: Language, path: &str, source: &str) -> FileUnit {
         Language::Tsx => typescript::parse(path, source, true),
         Language::Python => python::parse(path, source),
         Language::Go => go::parse(path, source),
+        Language::Rust
+        | Language::Php
+        | Language::C
+        | Language::Cpp
+        | Language::Zig
+        | Language::Java
+        | Language::CSharp
+        | Language::Swift => clike::parse(language, path, source),
     }
 }

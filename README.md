@@ -4,7 +4,7 @@
 [![crates.io](https://img.shields.io/crates/v/cdiff.svg)](https://crates.io/crates/cdiff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Semantic diff for TypeScript/TSX, Python and Go — for humans and coding agents.**
+**Semantic diff for TypeScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C# and Swift — for humans and coding agents.**
 
 `cdiff` answers a different question from `git diff`:
 
@@ -52,6 +52,25 @@ From source:
 cargo build --release --workspace
 # binaries: target/release/cdiff, cdiff-api, cdiff-mcp
 ```
+
+## Languages
+
+| Language | Extensions | Extracted declarations |
+|---|---|---|
+| TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums |
+| Python | `.py` `.pyi` | functions, methods, classes |
+| Go | `.go` | functions, methods, structs, interfaces, types |
+| Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, impls |
+| PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums |
+| C | `.c` `.h` | functions, structs, unions, enums |
+| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases |
+| Zig | `.zig` | functions, methods, structs, enums, unions |
+| Java | `.java` | methods, constructors, classes, interfaces, enums, records |
+| C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates |
+| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases |
+
+The semantic matcher is shared across languages. A rename, move, add, remove or
+signature change has the same JSON shape everywhere.
 
 ## Quick start
 
@@ -157,7 +176,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Correctness
 
-- 27 tests, including formatting-only no-op, cross-file moves, class/type
+- 43 tests, including formatting-only no-op, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
@@ -316,6 +335,8 @@ describe the current implementation.
 - `cdiff-api` has no global concurrency semaphore; add one for hosted use.
 - `cdiff-mcp` processes stdio requests sequentially; each request is internally
   parallel.
+- C/C++ preprocessor-heavy code and Swift argument labels are parsed
+  structurally; they are not a compiler-grade semantic model.
 
 ## Name
 
