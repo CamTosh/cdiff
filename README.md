@@ -258,6 +258,29 @@ numeric file IDs, short symbol-kind codes and one row per change.
 Measured with `cl100k_base`; JSON is compact by default. Part of the saving is
 the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1.md).
 
+#### Real commits: raw patch vs. digest
+
+![Token size of five real commits on a log scale, comparing the raw patch with the cdiff digest and full view. The 157c70b raw patch is the only one past the 128k context window.](docs/token-size-five-commits.png)
+
+*Log scale. The dashed line is a 128k context window. The 157c70b raw patch is the only one past it.*
+
+Token size of five real commits, raw patch against cdiff digest and full view:
+
+| Commit | Lines | Raw patch | Digest | Full view | Digest / raw | Full / raw |
+|---|---:|---:|---:|---:|---:|---:|
+| 157c70b | 272 | 284,141 | 579 | 1,391 | 491× | 204× |
+| e9045d7 | 1,674 | 21,948 | 832 | 5,901 | 26.4× | 3.7× |
+| 0bc0899 | 174 | 10,712 | 195 | 195 | 54.9× | 54.9× |
+| 5fa775c | 199 | 4,973 | 267 | 522 | 18.6× | 9.5× |
+| 89ee1a8 | 170 | 1,574 | 334 | 1,034 | 4.7× | 1.5× |
+
+Across the five commits, the digest was a median 26× smaller; the full semantic
+view, 9.5× smaller. The 491× is the extreme case, not the average.
+
+The full view is not always tiny. On 89ee1a8 it is 66% of the patch, because the
+patch is small and the deletion is useful code. The digest is still 4.7× smaller.
+Digest first, then the detail you need.
+
 ### Parallelism
 
 - inline mode parses old and new in two scoped threads;
