@@ -187,31 +187,39 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 | `RAYON_NUM_THREADS=4` | 48.6 ms | **1.9×** |
 | default (logical cores) | 38.8 ms | **2.4×** |
 
-### Per-language smoke benchmark
+### Real fixture benchmark
 
-One rename per language, release build, warm process:
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 24 real
+old/new cases: a service refactor and a comment/formatting variant for every
+language. The service case exercises rename, signature modification, addition
+and removal in one realistic file.
+
+Release build, 20 warm runs per language:
 
 | Language | p50 | p95 |
 |---|---:|---:|
-| TypeScript | 5.2 ms | 5.7 ms |
-| TSX | 5.5 ms | 5.9 ms |
-| Python | 5.3 ms | 5.9 ms |
-| Go | 5.4 ms | 5.8 ms |
-| Rust | 5.5 ms | 5.9 ms |
-| PHP | 5.6 ms | 5.9 ms |
-| C | 5.4 ms | 5.9 ms |
-| C++ | 5.5 ms | 5.8 ms |
-| Zig | 5.3 ms | 6.1 ms |
-| Java | 5.6 ms | 6.0 ms |
-| C# | 5.6 ms | 6.0 ms |
-| Swift | 5.8 ms | 7.9 ms |
+| TypeScript | 6.0 ms | 6.4 ms |
+| TSX | 5.7 ms | 6.0 ms |
+| Python | 5.6 ms | 6.2 ms |
+| Go | 5.7 ms | 6.1 ms |
+| Rust | 5.8 ms | 6.1 ms |
+| PHP | 5.9 ms | 6.1 ms |
+| C | 5.7 ms | 6.1 ms |
+| C++ | 5.8 ms | 6.2 ms |
+| Zig | 5.8 ms | 6.1 ms |
+| Java | 5.7 ms | 6.0 ms |
+| C# | 5.9 ms | 6.2 ms |
+| Swift | 5.8 ms | 6.1 ms |
 
-`python3 bench/language_bench.py --check` runs the same one-rename smoke check
-for every language and is part of CI.
+```bash
+python3 bench/fixture_bench.py          # benchmark the real fixtures
+python3 bench/fixture_bench.py --check  # verify every fixture; runs in CI
+python3 bench/language_bench.py --check # synthetic one-rename smoke check
+```
 
 ### Correctness
 
-- 60 tests, including an 8-test × 12-language matrix (96 language cases), formatting-only no-op, cross-file moves, class/type
+- 61 tests, including an 8-test × 12-language matrix (96 language cases), a 24-case real fixture corpus, formatting-only no-op, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
@@ -224,6 +232,7 @@ python3 bench/bench.py
 python3 bench/git_bench.py
 python3 bench/parallel_bench.py
 python3 bench/language_bench.py
+python3 bench/fixture_bench.py
 python3 bench/token_bench.py
 ./scripts/check-boundaries.sh
 ```

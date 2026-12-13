@@ -16,4 +16,5 @@ Initial public release.
 - evidence-based risk and change counts;
 - ambiguous-match flagging and `--public-only` filtering;
 - per-language rename/modify/add/remove/format/type/move matrix tests;
-- per-language release smoke benchmark in CI.
+- per-language release smoke benchmark in CI;
+- 24-case real fixture corpus with expected changes and a fixture benchmark.

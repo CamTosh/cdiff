@@ -1,0 +1,362 @@
+[
+  {
+    "language": "typescript",
+    "case": "service",
+    "old": "typescript/service/old.ts",
+    "new": "typescript/service/new.ts",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "typescript",
+    "case": "format",
+    "old": "typescript/format/old.ts",
+    "new": "typescript/format/new.ts",
+    "expected": []
+  },
+  {
+    "language": "tsx",
+    "case": "service",
+    "old": "tsx/service/old.tsx",
+    "new": "tsx/service/new.tsx",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "AccountCard"
+      }
+    ]
+  },
+  {
+    "language": "tsx",
+    "case": "format",
+    "old": "tsx/format/old.tsx",
+    "new": "tsx/format/new.tsx",
+    "expected": []
+  },
+  {
+    "language": "python",
+    "case": "service",
+    "old": "python/service/old.py",
+    "new": "python/service/new.py",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "get_user"
+      },
+      {
+        "type": "modify",
+        "name": "save_user"
+      },
+      {
+        "type": "add",
+        "name": "list_users"
+      },
+      {
+        "type": "remove",
+        "name": "delete_user"
+      }
+    ]
+  },
+  {
+    "language": "python",
+    "case": "format",
+    "old": "python/format/old.py",
+    "new": "python/format/new.py",
+    "expected": []
+  },
+  {
+    "language": "go",
+    "case": "service",
+    "old": "go/service/old.go",
+    "new": "go/service/new.go",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "GetUser"
+      },
+      {
+        "type": "modify",
+        "name": "SaveUser"
+      },
+      {
+        "type": "add",
+        "name": "ListUsers"
+      },
+      {
+        "type": "remove",
+        "name": "DeleteUser"
+      }
+    ]
+  },
+  {
+    "language": "go",
+    "case": "format",
+    "old": "go/format/old.go",
+    "new": "go/format/new.go",
+    "expected": []
+  },
+  {
+    "language": "rust",
+    "case": "service",
+    "old": "rust/service/old.rs",
+    "new": "rust/service/new.rs",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "get_user"
+      },
+      {
+        "type": "modify",
+        "name": "save_user"
+      },
+      {
+        "type": "add",
+        "name": "list_users"
+      },
+      {
+        "type": "remove",
+        "name": "delete_user"
+      }
+    ]
+  },
+  {
+    "language": "rust",
+    "case": "format",
+    "old": "rust/format/old.rs",
+    "new": "rust/format/new.rs",
+    "expected": []
+  },
+  {
+    "language": "php",
+    "case": "service",
+    "old": "php/service/old.php",
+    "new": "php/service/new.php",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "php",
+    "case": "format",
+    "old": "php/format/old.php",
+    "new": "php/format/new.php",
+    "expected": []
+  },
+  {
+    "language": "c",
+    "case": "service",
+    "old": "c/service/old.c",
+    "new": "c/service/new.c",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "get_user"
+      },
+      {
+        "type": "modify",
+        "name": "save_user"
+      },
+      {
+        "type": "add",
+        "name": "list_users"
+      },
+      {
+        "type": "remove",
+        "name": "delete_user"
+      }
+    ]
+  },
+  {
+    "language": "c",
+    "case": "format",
+    "old": "c/format/old.c",
+    "new": "c/format/new.c",
+    "expected": []
+  },
+  {
+    "language": "cpp",
+    "case": "service",
+    "old": "cpp/service/old.cpp",
+    "new": "cpp/service/new.cpp",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "cpp",
+    "case": "format",
+    "old": "cpp/format/old.cpp",
+    "new": "cpp/format/new.cpp",
+    "expected": []
+  },
+  {
+    "language": "zig",
+    "case": "service",
+    "old": "zig/service/old.zig",
+    "new": "zig/service/new.zig",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "zig",
+    "case": "format",
+    "old": "zig/format/old.zig",
+    "new": "zig/format/new.zig",
+    "expected": []
+  },
+  {
+    "language": "java",
+    "case": "service",
+    "old": "java/service/old.java",
+    "new": "java/service/new.java",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "java",
+    "case": "format",
+    "old": "java/format/old.java",
+    "new": "java/format/new.java",
+    "expected": []
+  },
+  {
+    "language": "csharp",
+    "case": "service",
+    "old": "csharp/service/old.cs",
+    "new": "csharp/service/new.cs",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "GetUser"
+      },
+      {
+        "type": "modify",
+        "name": "SaveUser"
+      },
+      {
+        "type": "add",
+        "name": "ListUsers"
+      },
+      {
+        "type": "remove",
+        "name": "DeleteUser"
+      }
+    ]
+  },
+  {
+    "language": "csharp",
+    "case": "format",
+    "old": "csharp/format/old.cs",
+    "new": "csharp/format/new.cs",
+    "expected": []
+  },
+  {
+    "language": "swift",
+    "case": "service",
+    "old": "swift/service/old.swift",
+    "new": "swift/service/new.swift",
+    "expected": [
+      {
+        "type": "rename",
+        "name": "getUser"
+      },
+      {
+        "type": "modify",
+        "name": "saveUser"
+      },
+      {
+        "type": "add",
+        "name": "listUsers"
+      },
+      {
+        "type": "remove",
+        "name": "deleteUser"
+      }
+    ]
+  },
+  {
+    "language": "swift",
+    "case": "format",
+    "old": "swift/format/old.swift",
+    "new": "swift/format/new.swift",
+    "expected": []
+  }
+]
