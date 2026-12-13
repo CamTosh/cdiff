@@ -1,0 +1,339 @@
+# cdiff
+
+[![CI](https://github.com/CamTosh/cdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/CamTosh/cdiff/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/cdiff.svg)](https://crates.io/crates/cdiff)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Semantic diff for TypeScript/TSX, Python and Go — for humans and coding agents.**
+
+`cdiff` answers a different question from `git diff`:
+
+> What changed semantically between these two versions — renamed, moved, modified, added or removed symbols — rather than which lines moved?
+
+It is git-native, local-first and deterministic. The core does not execute code
+and does not call an LLM.
+
+## Why
+
+A refactor can touch 400 lines while changing only six things. A line diff
+shows all 400. A reviewer has to reconstruct intent; an agent burns context on
+formatting, moved blocks and renamed call sites.
+
+`cdiff` parses both versions, matches symbols and returns the actual semantic
+changes. It is the difference between “here is a patch” and “here is what
+changed and where to look.”
+
+It is useful when:
+
+- an agent has just completed a large refactor and needs a compact summary;
+- a reviewer wants to see API changes, moves and renames without line noise;
+- CI needs to detect a breaking public signature change;
+- a tool needs a stable JSON contract instead of parsing patch text.
+
+It is **not** a formal equivalence checker, a code executor or a replacement for
+`git diff` when applying a patch.
+
+## Install
+
+```bash
+cargo install cdiff
+```
+
+This installs the `cdiff` CLI. The HTTP and MCP frontends are separate binaries:
+
+```bash
+cargo install cdiff-api
+cargo install cdiff-mcp
+```
+
+From source:
+
+```bash
+cargo build --release --workspace
+# binaries: target/release/cdiff, cdiff-api, cdiff-mcp
+```
+
+## Quick start
+
+```bash
+# Inside a git repo: HEAD -> working tree
+cdiff
+
+# Staged changes only
+cdiff --staged
+
+# One revision -> working tree
+cdiff HEAD~1
+
+# Commit range, or PR-style merge base
+cdiff main...HEAD
+
+# Compare two files
+cdiff \
+  --old fixtures/ts/rename_old.ts \
+  --new fixtures/ts/rename_new.ts \
+  --language typescript
+
+# Compact output for an agent
+cdiff --format toon
+
+# Pretty JSON for a human
+cdiff --format json --pretty
+```
+
+JSON is the default. `--format text` gives a human summary; `--format toon`
+gives a compact tabular view. Output goes to stdout; diagnostics go to stderr.
+
+## How it works
+
+1. **Parse** both versions with tree-sitter.
+2. **Extract** functions, methods, classes, interfaces, types and imports.
+3. **Normalize** formatting, comments, trailing commas, local variable names,
+   non-contract parameter names and declaration order.
+4. **Match** symbols with exact identity, qualified name, body hash, fuzzy
+   fingerprints and parent-move mapping.
+5. **Classify** `rename`, `move`, `modify`, `add`, `remove`; collapse file/class
+   moves and propagate renames so callers are not reported as modified.
+6. **Format** JSON, TOON or text.
+
+The dependency boundaries are enforced:
+
+```
+CLI ─┐
+HTTP ├─> sd-engine ─> sd-core
+MCP ─┘        │        └─> sd-lang
+              └─> sd-git
+
+CLI/HTTP/MCP ─> sd-format ─> sd-core
+```
+
+`sd-engine` is the only orchestrator. Frontends only translate their transport.
+See [docs/architecture.md](docs/architecture.md).
+
+## Metrics
+
+Release build, Apple Silicon macOS, warm process, end-to-end wall time including
+process startup:
+
+| Case | p50 | p95 |
+|---|---:|---:|
+| Small TypeScript file (2 functions) | 5.2 ms | 5.4 ms |
+| TypeScript file, 1,080 LOC / 120 functions | 15.5 ms | 16.3 ms |
+| Git range, 1 file / 1 commit | 16.7 ms | 17.1 ms |
+
+The git case is dominated by `git diff` and `git cat-file --batch` startup; the
+two processes are launched concurrently.
+
+### Token efficiency
+
+The full JSON contract is available, but it is not always the right format for
+an LLM prompt. `--format toon` emits a compact projection: file paths once,
+numeric file IDs, short symbol-kind codes and one row per change.
+
+| Case | JSON tokens | TOON tokens | Saving |
+|---|---:|---:|---:|
+| Small TS (2 changes) | 490 | 175 | **64%** |
+| TS 1,080 LOC (1 change) | 314 | 121 | **61%** |
+
+Measured with `cl100k_base`; JSON is compact by default. Part of the saving is
+the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1.md).
+
+### Parallelism
+
+- inline mode parses old and new in two scoped threads;
+- git mode parses changed files in parallel with rayon;
+- old/new sides of one file are parsed with `rayon::join`;
+- top-level declarations are extracted in parallel;
+- HTTP runs on Tokio's multi-thread runtime and moves engine work to
+  `spawn_blocking`.
+
+40 changed TypeScript files × 20 functions:
+
+| Threads | p50 | Speedup |
+|---|---:|---:|
+| `RAYON_NUM_THREADS=1` | 91.4 ms | — |
+| `RAYON_NUM_THREADS=4` | 48.6 ms | **1.9×** |
+| default (logical cores) | 38.8 ms | **2.4×** |
+
+### Correctness
+
+- 27 tests, including formatting-only no-op, cross-file moves, class/type
+  renames, rename propagation and local variable renames;
+- `cargo clippy --workspace --all-targets -- -D warnings` clean;
+- dependency boundaries checked by `scripts/check-boundaries.sh`;
+- deterministic output (same input, same type/name/location order).
+
+Reproduce:
+
+```bash
+python3 bench/bench.py
+python3 bench/git_bench.py
+python3 bench/parallel_bench.py
+python3 bench/token_bench.py
+./scripts/check-boundaries.sh
+```
+
+## Git-native usage
+
+`cdiff` is an **additional tool**, not a replacement for git. It reads the
+repository through git plumbing, never checks out a tree and stores no state.
+
+| Command | Meaning |
+|---|---|
+| `cdiff` | `HEAD..WORKTREE` |
+| `cdiff --staged` | `HEAD..INDEX` |
+| `cdiff <rev>` | `<rev>..WORKTREE` |
+| `cdiff A..B` | `A..B` |
+| `cdiff A...B` | `merge-base(A,B)..B` |
+| `cdiff --base origin/main` | `merge-base(origin/main,HEAD)..WORKTREE` |
+| `cdiff --from A --to B` | explicit endpoints |
+| `cdiff --repo <path>` | run against another repository |
+| `cdiff -- <path>...` | path filters, as in `git diff -- <path>` |
+
+Options go before `--`:
+
+```bash
+cdiff --format toon -- src/auth.ts src/api.ts
+```
+
+A useful alias:
+
+```bash
+git config --global alias.sd '!cdiff'
+git sd
+git sd --staged
+git sd main...HEAD
+```
+
+When the range contains exactly one commit, the response includes its full
+`commit` SHA string; TOON uses a short 12-character SHA. A multi-commit range or
+a worktree/index comparison has no single commit, so `commit` is omitted.
+
+## Agent integration
+
+```bash
+cdiff --format toon --base origin/main
+cdiff --format json --from HEAD~10 --to HEAD
+```
+
+- **JSON** is the stable, full contract: evidence, confidence, attributes,
+  timings.
+- **TOON** is the compact agent view.
+- **`--format agent`** is an alias for `--format toon`.
+- `cdiff-mcp` exposes the same engine through MCP tools and defaults to TOON.
+
+Example TOON output:
+
+```text
+v: "1.0"
+lang: typescript
+summary: "2 changes, 1 file, 6 lines, 4ms"
+files[1]{id,path}:
+  1,src/api.ts
+changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
+  1,rename,fn,getUser,1,12,1,12,99,B
+  2,modify,fn,login,1,31,1,31,95,B
+renames[1]{n,from,to}:
+  1,fetchUser,getUser
+signatures[1]{n,before,after}:
+  2,"login(email: string): Promise<Session>","login(email: string, remember: boolean): Promise<Session>"
+```
+
+`flags`: `B` breaking, `P` parse degraded, `?` low confidence, `A` ambiguous,
+`x` none.
+
+## HTTP API
+
+```bash
+cdiff-api --host 127.0.0.1 --port 8787
+```
+
+Use `GET` for git ranges and `POST` for inline code or larger requests.
+
+```bash
+# Git range, compact output, gzip
+curl --compressed \
+  'http://127.0.0.1:8787/v1/diff?repo=.&revspec=main...HEAD&format=toon'
+
+# Path filter
+curl 'http://127.0.0.1:8787/v1/diff?revspec=HEAD~1..HEAD&path=src/auth.ts'
+
+# Inline code
+curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
+  -H 'content-type: application/json' \
+  -d '{"source":{"type":"inline","language":"typescript","old":"...","new":"..."},"options":{}}'
+```
+
+| CLI | HTTP |
+|---|---|
+| `--repo` | `repo` |
+| `--from` / `--to` | `from` / `to` |
+| `--staged` | `staged=true` |
+| `--base` | `base` |
+| `--merge-base` | `merge_base=true` |
+| `--min-confidence` | `min_confidence` |
+| `-- <path>` | repeated `path` |
+| `--format` | `format` |
+| `--pretty` | `pretty=true` |
+
+Responses use `application/json`, `text/toon` or `text/plain`. Gzip is
+negotiated with `Accept-Encoding: gzip`. Errors are JSON:
+`{"error":{"code","message","hint"}}`.
+
+## MCP
+
+```bash
+cdiff-mcp
+```
+
+Tools:
+
+- `diff_worktree` — HEAD vs working tree, or HEAD vs index with `staged`.
+- `diff_range` — any two revisions, with optional `merge_base` and path filters.
+- `diff_files` — two source strings.
+
+MCP tools return TOON by default; pass `format: "json"` for the full contract.
+
+## Design notes
+
+The early product and architecture notes are in [docs/design.md](docs/design.md).
+They are exploratory; the README and [docs/architecture.md](docs/architecture.md)
+describe the current implementation.
+
+## Limitations
+
+- “Semantic” means structural + reference-aware normalization, not formal
+  equivalence.
+- Local scope handling is lightweight: shadowing and forward references are
+  heuristics, not compiler guarantees.
+- `deep` and `auto` modes currently resolve to `fast`; whole-repo reference
+  indexing and caching are not implemented.
+- No docs/imports/dependency changes yet.
+- No authentication, remote repository URLs or multi-tenant hosting for
+  `cdiff-api`; run it locally.
+- Multi-commit ranges expose no single commit yet. A `--history` mode is future
+  work.
+- `cdiff-api` has no global concurrency semaphore; add one for hosted use.
+- `cdiff-mcp` processes stdio requests sequentially; each request is internally
+  parallel.
+
+## Name
+
+`cdiff` is the project name and crates.io package. An older Python tool also
+uses the name `cdiff`; if both are installed, check `PATH` and prefer the binary
+installed by `cargo install cdiff`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/release.md](docs/release.md). The short version:
+
+```bash
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+./scripts/check-boundaries.sh
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

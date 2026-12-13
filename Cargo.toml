@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/sd-core", "crates/sd-lang", "crates/sd-git", "crates/sd-engine", "crates/sd-format", "crates/sd-cli", "crates/sd-http", "crates/sd-mcp"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/CamTosh/cdiff"
+homepage = "https://github.com/CamTosh/cdiff"
+authors = ["CamTosh"]
+rust-version = "1.87"
+
+[workspace.dependencies]
+anyhow = "1"
+blake3 = "1"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1.10"
+similar = "2.7"
+tree-sitter = "0.25.10"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-python = "0.25.0"
+tree-sitter-go = "0.25.0"
+tree-sitter-language = "=0.1.5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

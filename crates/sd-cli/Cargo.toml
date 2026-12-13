@@ -1,0 +1,22 @@
+[package]
+name = "cdiff"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Semantic diff for TypeScript, Python and Go, with git-native ranges"
+repository.workspace = true
+homepage.workspace = true
+keywords = ['diff', 'semantic', 'git', 'cli', 'developer-tools']
+categories = ['command-line-utilities', 'development-tools']
+readme = "README.md"
+
+[[bin]]
+name = "cdiff"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+sd-core = { version = "0.1.0", path = "../sd-core" }
+sd-engine = { version = "0.1.0", path = "../sd-engine" }
+sd-format = { version = "0.1.0", path = "../sd-format" }
+serde_json.workspace = true

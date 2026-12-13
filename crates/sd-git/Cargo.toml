@@ -1,0 +1,14 @@
+[package]
+name = "sd-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Git object access and revision handling for cdiff"
+repository.workspace = true
+homepage.workspace = true
+keywords = ['diff', 'git', 'semantic', 'developer-tools']
+categories = ['development-tools']
+
+[dependencies]
+anyhow.workspace = true
+sd-core = { version = "0.1.0", path = "../sd-core" }

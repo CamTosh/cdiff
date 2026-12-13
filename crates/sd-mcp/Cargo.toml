@@ -1,0 +1,21 @@
+[package]
+name = "cdiff-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP stdio server for cdiff"
+repository.workspace = true
+homepage.workspace = true
+keywords = ['diff', 'semantic', 'mcp', 'ai', 'developer-tools']
+categories = ['development-tools']
+
+[[bin]]
+name = "cdiff-mcp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+sd-core = { version = "0.1.0", path = "../sd-core" }
+sd-engine = { version = "0.1.0", path = "../sd-engine" }
+sd-format = { version = "0.1.0", path = "../sd-format" }
+serde_json.workspace = true

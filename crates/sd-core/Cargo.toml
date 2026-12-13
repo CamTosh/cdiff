@@ -1,0 +1,16 @@
+[package]
+name = "sd-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Semantic model, matching and JSON schema for cdiff"
+repository.workspace = true
+homepage.workspace = true
+keywords = ['diff', 'semantic', 'tree-sitter', 'developer-tools']
+categories = ['development-tools']
+
+[dependencies]
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true

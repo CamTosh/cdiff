@@ -1,0 +1,17 @@
+[package]
+name = "sd-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared orchestration engine for cdiff"
+repository.workspace = true
+homepage.workspace = true
+keywords = ['diff', 'semantic', 'git', 'developer-tools']
+categories = ['development-tools']
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+sd-core = { version = "0.1.0", path = "../sd-core" }
+sd-lang = { version = "0.1.0", path = "../sd-lang" }
+sd-git = { version = "0.1.0", path = "../sd-git" }
