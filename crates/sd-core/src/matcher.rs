@@ -115,6 +115,7 @@ pub fn diff_symbols(
         old_symbols,
         new_symbols,
         options,
+        context,
         &mut pairs,
         &mut old_used,
         &mut new_used,
@@ -172,9 +173,14 @@ pub fn diff_symbols(
         // modify attached to the moved container.
         let only_file_move = moved_with_file && !parent_changed;
         if only_file_move || moved_with_parent {
-            if !sig_changed && !body_changed {
+            if !sig_changed && !body_changed && !name_changed {
                 continue;
             }
+            let change_type = if name_changed && !sig_changed && !body_changed {
+                ChangeType::Rename
+            } else {
+                ChangeType::Modify
+            };
             let mut attributes = BTreeMap::new();
             if moved_with_file {
                 attributes.insert("moved_with_file".to_string(), Value::Bool(true));
@@ -182,8 +188,14 @@ pub fn diff_symbols(
             if moved_with_parent {
                 attributes.insert("moved_with_parent".to_string(), Value::Bool(true));
             }
+            if name_changed {
+                attributes.insert(
+                    "renamed_from".to_string(),
+                    Value::String(old_sym.name.clone()),
+                );
+            }
             result.changes.push(build_change(
-                ChangeType::Modify,
+                change_type,
                 old_sym,
                 new_sym,
                 sig_changed,
@@ -414,6 +426,7 @@ fn match_fuzzy(
     old: &[Symbol],
     new: &[Symbol],
     options: &Options,
+    context: &MatchContext,
     pairs: &mut Vec<Pair>,
     old_used: &mut [bool],
     new_used: &mut [bool],
@@ -464,14 +477,22 @@ fn match_fuzzy(
             };
             let name_sim = name_similarity(&old_sym.name, &new_sym.name);
             let tiny_body = old_sym.body_tokens.len() < 6 || new_sym.body_tokens.len() < 6;
-            let scoped = old_sym.file == new_sym.file
-                || (old_sym.parent.is_some() && old_sym.parent == new_sym.parent);
+            // A known whole-file move makes the two paths the same logical
+            // file, so a rename inside a renamed file still matches.
+            let same_file = old_sym.file == new_sym.file
+                || context
+                    .file_moves
+                    .get(&old_sym.file)
+                    .map(|moved_to| moved_to == &new_sym.file)
+                    .unwrap_or(false);
+            let scoped =
+                same_file || (old_sym.parent.is_some() && old_sym.parent == new_sym.parent);
             if tiny_body && !scoped && name_sim < 0.35 {
                 continue;
             }
-            let scope_sim = if old_sym.file == new_sym.file && old_sym.parent == new_sym.parent {
+            let scope_sim = if same_file && old_sym.parent == new_sym.parent {
                 1.0
-            } else if old_sym.file == new_sym.file || old_sym.parent == new_sym.parent {
+            } else if same_file || old_sym.parent == new_sym.parent {
                 0.6
             } else {
                 0.2
