@@ -4,7 +4,7 @@
 [![crates.io](https://img.shields.io/crates/v/cdiff.svg)](https://crates.io/crates/cdiff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash — for humans and coding agents.**
+**Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, Markdown and SQL — for humans and coding agents.**
 
 `cdiff` answers a different question from `git diff`:
 
@@ -26,24 +26,44 @@ changed and where to look.”
 It is useful when:
 
 - an agent has just completed a large refactor and needs a compact summary;
+- an agent renamed a symbol and must know whether stale call sites remain;
 - a reviewer wants to see API changes, moves and renames without line noise;
 - CI needs to detect a breaking public signature change;
+- a docs-only or migration commit must not look like “nothing changed”;
 - a tool needs a stable JSON contract instead of parsing patch text.
+
+Every response carries changed-line hunks, exact parsed/unparsed coverage and,
+where meaningful, textual reference checks. Output is bounded and paginated so a
+400-file diff cannot flood an agent's context. See
+[docs/agents.md](docs/agents.md) for the agent integration guide.
 
 It is **not** a formal equivalence checker, a code executor or a replacement for
 `git diff` when applying a patch.
 
 ## Install
 
+Prebuilt binaries need no Rust toolchain:
+
 ```bash
-cargo install cdiff
+curl -fsSL https://raw.githubusercontent.com/CamTosh/cdiff/main/scripts/install.sh | sh
 ```
 
-This installs the `cdiff` CLI. The HTTP and MCP frontends are separate binaries:
+Install the MCP server too:
 
 ```bash
-cargo install cdiff-api
-cargo install cdiff-mcp
+curl -fsSL https://raw.githubusercontent.com/CamTosh/cdiff/main/scripts/install.sh \
+  | sh -s -- --bin all
+```
+
+The installer detects macOS/Linux and x86_64/arm64. If no asset exists for the
+platform it prints the cargo fallback. Windows binaries are attached to each
+GitHub release as `cdiff-<target>.tar.gz`; use those or cargo. With a Rust
+toolchain:
+
+```bash
+cargo install cdiff          # CLI
+cargo install cdiff-mcp      # MCP stdio server
+cargo install cdiff-api      # HTTP server
 ```
 
 From source:
@@ -59,28 +79,38 @@ cargo build --release --workspace
 |---|---|---|---|
 | TypeScript / TSX | `.ts` `.mts` `.cts` `.tsx` | functions, methods, classes, interfaces, types, enums, constants, namespaces, decorators, generics | dedicated |
 | JavaScript | `.js` `.mjs` `.cjs` `.jsx` | functions, methods, classes, arrow functions, constants, decorators | JS/TS |
-| Python | `.py` `.pyi` | functions, methods, classes, constants/globals, decorators, generics | dedicated |
+| Python | `.py` `.pyi` | functions, methods, classes, constants/globals, PEP 695 and legacy assignment aliases, decorators, generics | dedicated |
 | Go | `.go` | functions, methods, structs, interfaces, types, constants, package, generics, struct tags | dedicated |
 | Rust | `.rs` | functions, methods, structs, enums, traits, type aliases, constants, modules, attributes, generics, impl/trait containers | C-like |
 | PHP | `.php` `.phtml` | functions, methods, classes, interfaces, traits, enums, constants, namespaces, attributes | C-like |
-| C | `.c` `.h` | functions, structs, unions, enums, file-scope constants/globals | C-like |
-| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases, constants/globals, namespaces, templates, attributes | C-like |
+| C | `.c` `.h` | functions, structs, unions, enums, typedefs (including function pointers), macros, file-scope constants/globals, preprocessor branches | C-like |
+| C++ | `.cc` `.cpp` `.cxx` `.hpp` `.hh` `.hxx` `.ipp` | functions, methods, classes, structs, unions, enums, aliases/typedefs, macros, constants/globals, namespaces, templates, attributes, preprocessor branches | C-like |
 | Zig | `.zig` | functions, methods, structs, enums, unions, top-level constants/globals | C-like |
 | Java | `.java` | methods, constructors, classes, interfaces, enums, records, constants, package/module, annotations, generics | C-like |
 | C# | `.cs` | methods, constructors, classes, interfaces, structs, enums, records, delegates, constants, namespaces, attributes, generics | C-like |
-| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases, top-level constants, attributes, generics | C-like |
+| Swift | `.swift` | functions, methods, initializers, classes, structs, enums, protocols, extensions, type aliases, macros, top-level constants, attributes, generics | C-like |
 | Ruby | `.rb` `.rake` | methods, singleton methods, classes, modules, constants, globals, `attr_*` fields | C-like |
 | Bash | `.sh` `.bash` | functions, top-level variables and readonly constants | C-like |
+| JSON / JSONC | `.json` `.jsonc` | object keys, scalar/array values, nested key paths; comments and trailing commas tolerated | document |
+| YAML | `.yaml` `.yml` | mapping keys, scalar/block/list values, nested key paths | document |
+| Markdown | `.md` `.markdown` | sections (headings and their prose), preamble | document |
+| SQL | `.sql` | tables, columns, indexes, views, functions/types, DDL statements | document |
 
 The semantic matcher is shared across languages. A rename, move, add, remove or
 signature change has the same JSON shape everywhere, and a structural change
 (namespace/impl/extension/module) is reported in a separate
 `container_changes` array.
 
-**Coverage is not equal maturity.** Every language is a `LanguageAdapter`
+JSON, YAML, Markdown and SQL use conservative line/structure extractors rather
+than tree-sitter. They are heuristic, but they are honest: a malformed JSON file
+is reported as `parse_degraded` with a whole-document change, never as “no
+changes”.
+
+**Coverage is not equal maturity.** Every code language is a `LanguageAdapter`
 behind one interface; TypeScript/JavaScript share a dedicated JS/TS adapter and
-Python/Go have dedicated adapters, while the other languages are per-language
-adapters over a conservative shared C-like traversal. The JSON exposes
+Python/Go have dedicated adapters, while the other code languages are
+per-language adapters over a conservative shared C-like traversal. JSON, YAML,
+Markdown and SQL are separate heuristic document extractors. The JSON exposes
 confidence, evidence and risk so callers do not have to treat every match as
 equally trustworthy.
 
@@ -119,8 +149,17 @@ cdiff \
   --new bench/fixtures/ts/rename_new.ts \
   --language typescript
 
-# Compact output for an agent
+# Cheap manifest first: file list and line counts, no parsing
+cdiff --stat --format toon
+
+# Compact semantic output for an agent (paged to 100 changes by default)
 cdiff --format toon
+
+# Check for stale references after a rename, across the whole tree
+cdiff --format toon --impact repo
+
+# Limit scope and report what was excluded
+cdiff --scope src/ --format toon
 
 # Pretty JSON for a human
 cdiff --format json --pretty
@@ -143,7 +182,11 @@ gives a compact tabular view. Output goes to stdout; diagnostics go to stderr.
    container-level add/remove/rename/move/origin/signature changes; collapse
    file/class/container moves and propagate renames so callers are not reported
    as modified.
-6. **Format** JSON, TOON or text.
+6. **Attach detail**: changed-line hunks clipped to each symbol, exact
+   parsed/skipped coverage, and textual reference checks for renames, removals
+   and signature changes.
+7. **Bound and format** the result: page changes, cap snippets/sites, then emit
+   JSON, TOON or text.
 
 ### Containers and metadata
 
@@ -224,7 +267,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Real fixture benchmark
 
-The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 42 real
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 46 real
 old/new cases: a service refactor and a comment/formatting variant for every
 language mode. The service case exercises rename, signature modification,
 addition and removal in one realistic file.
@@ -259,7 +302,7 @@ python3 bench/language_bench.py --check # synthetic one-rename smoke check
 ### Real-PR precision/recall corpus
 
 [`fixtures/pr-corpus`](fixtures/pr-corpus) vendors before/after bytes from real
-merged pull requests (13 PRs, 19 file pairs, 9 languages, 46 symbol labels and
+merged pull requests (13 PRs, 19 file pairs, 9 languages, 49 symbol labels and
 10 container labels, 272 KB). Each pair is byte-verified against the PR
 (sha256, git blob SHA-1 and unified-diff hunk application) and labelled by
 reading the patch and both files — labels are not engine output.
@@ -270,9 +313,9 @@ precision/recall/F1. Measured on the current release engine:
 
 | Layer | TP | FP | FN | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Symbol changes | 45 | 0 | 1 | 1.000 | 0.978 | 0.989 |
+| Symbol changes | 48 | 0 | 1 | 1.000 | 0.980 | 0.990 |
 | Container changes | 10 | 0 | 0 | 1.000 | 1.000 | 1.000 |
-| Combined | 55 | 0 | 1 | 1.000 | 0.982 | 0.991 |
+| Combined | 58 | 0 | 1 | 1.000 | 0.983 | 0.992 |
 
 The one miss is a C++20 header the parser reports as degraded. This is a small
 curated corpus, an engineering regression signal rather than a statistical
@@ -287,7 +330,9 @@ python3 bench/pr_corpus.py --json     # machine-readable metrics
 
 ### Correctness
 
-- 169 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 42-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- 215 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 46-case real fixture corpus, 68 focused extraction tests for constants/globals, modules/namespaces, containers and decorator/generic metadata, format-only no-ops, field/property renames, cross-file moves, container moves/origin changes, class/type renames, rename propagation and local variable renames;
+- changed-hunk, snippet-cap, pagination, impact-check, honest-coverage and document-format (JSON/YAML/Markdown/SQL) tests, including an end-to-end throwaway-git-repository contract test;
+- C/C++ macro, multiple/complex typedef, preprocessor-branch, Swift-macro, Python-alias and namespace-move extraction tests, plus import/dependency-change tests;
 - a 13-PR labelled real-PR corpus with measured symbol/container precision/recall (above);
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
@@ -310,6 +355,8 @@ python3 bench/token_bench.py
 
 `cdiff` is an **additional tool**, not a replacement for git. It reads the
 repository through git plumbing, never checks out a tree and stores no state.
+Worktree comparisons include untracked files that are not ignored; `--staged`
+compares the index, where untracked files do not exist yet.
 
 | Command | Meaning |
 |---|---|
@@ -357,8 +404,13 @@ Every JSON response includes:
 The risk level is evidence-based:
 
 - `high` — a breaking public change, or degraded parsing;
-- `medium` — ambiguous or low-confidence matches;
+- `medium` — ambiguous/low-confidence matches, unparsed changed files, or
+  changed files excluded by the path scope;
 - `low` — no high/medium evidence.
+
+`unparsed_changed_files` and `path_scope_excluded_files` mean the response is a
+partial view. They are risk evidence precisely because a negative result from a
+partial view must not be read as “nothing changed”.
 
 `reasons` is deliberately a list of causes, not a probability. Ambiguous
 candidates are marked in `attributes.ambiguous` and lower the confidence.
@@ -369,39 +421,81 @@ only changes to public symbols. Path filtering is already available with
 
 ## Agent integration
 
+The full guide, including MCP configuration and a copy-paste `AGENTS.md` block,
+is in [docs/agents.md](docs/agents.md).
+
 ```bash
+# Cheap first call: no parsing, no semantic claims
+cdiff --stat --format toon
+
+# Bounded semantic view (100 changes/page by default)
 cdiff --format toon --base origin/main
+
+# Full contract with snippets, coverage and reference checks
 cdiff --format json --from HEAD~10 --to HEAD
 ```
 
-- **JSON** is the stable, full contract: evidence, confidence, attributes,
-  timings.
-- **TOON** is the compact agent view.
+- **JSON** is the stable contract: evidence, confidence, attributes, hunks,
+  coverage, impact, pagination and timings.
+- **TOON** is the compact projection of the same response.
 - **`--format agent`** is an alias for `--format toon`.
-- `cdiff-mcp` exposes the same engine through MCP tools and defaults to TOON.
+- **`--stat`** is a parse-free manifest. `detail: "manifest"` is explicit, so a
+  manifest can never be mistaken for a semantic result.
+- Output is bounded by `--limit` (default 100; `0` = unlimited), `--offset`,
+  `--snippet-lines` (default 4 per side), `--max-hunks` (default 8 per change)
+  and `--impact-sites` (default 3 per change). The limit pages `changes`,
+  `container_changes` and `file_changes` rows independently; totals stay in
+  `counts`, `stats` and `pagination`, and `coverage.files_seen` always reports
+  every changed file. Truncation is reported,
+  never silent.
+- Every response has `coverage`: `files_seen`, `files_parsed`,
+  `files_skipped`, `files_degraded`, a bounded `skipped[]` list with reasons,
+  the applied path `scope`, `excluded_files` and a bounded `excluded[]` path list.
+  A summary that reports no
+  semantic changes always states how many files were parsed and how many were
+  not analyzed.
+- Renames, removals and signature changes carry `impact`: a textual check
+  (`method: "text_scan"`) for stale references or call sites, with a scope and
+  capped sites. `status: "no_references_found"` means the text search found
+  none; it is not a type-checker proof.
+- `--fail-on breaking` makes CI exit 1 after printing the response when a
+  public breaking change exists.
 
-Example TOON output:
+Example TOON output (trimmed):
 
 ```text
-v: "1.0"
+v: "1.2"
 lang: typescript
-summary: "2 changes, 1 file, 6 lines, 4ms"
+summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
-risk_reasons[1]: breaking_public_change
-counts: add=0 remove=0 rename=1 moved=0 modify=1 breaking=2
-files[1]{id,path}:
-  1,src/api.ts
+risk_reasons[2]: breaking_public_change,unparsed_changed_files
+counts: add=1 remove=0 rename=1 moved=0 modify=0 breaking=1 containers=0
+detail: full
+coverage: seen=3 parsed=2 skipped=1 degraded=0 excluded=0 manifest=false skipped_truncated=false
 changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
-  1,rename,fn,getUser,1,12,1,12,99,B
-  2,modify,fn,login,1,31,1,31,95,B
-renames[1]{n,from,to}:
-  1,fetchUser,getUser
-signatures[1]{n,before,after}:
-  2,"login(email: string): Promise<Session>","login(email: string, remember: boolean): Promise<Session>"
+  1,rename,fn,getUser,2,1,2,1,97,B
+  2,add,const,extra,0,0,3,5,100,x
+hunks[2]{n,old,new,removed,added,truncated}:
+  1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
+impact[1]{n,kind,status,refs,scope,sites,truncated}:
+  1,stale,found,1,"repo:HEAD","README.md:2",false
+skipped[1]{path,reason}:
+  docs.txt,unsupported_language
 ```
 
 `flags`: `B` breaking, `P` parse degraded, `?` low confidence, `A` ambiguous,
 `x` none.
+
+### Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | Success. |
+| 1 | `--fail-on changes` or `--fail-on breaking` matched; the response is already on stdout. |
+| 2 | Invalid usage or request. |
+| 3 | Git or file access error, including a file above `--max-file-bytes`. |
+| 4 | Internal error. |
+| 5 | Unexpected output error. |
 
 ## HTTP API
 
@@ -434,7 +528,12 @@ curl -X POST 'http://127.0.0.1:8787/v1/diff?format=json' \
 | `--merge-base` | `merge_base=true` |
 | `--min-confidence` | `min_confidence` |
 | `--public-only` | `public_only=true` |
-| `-- <path>` | repeated `path` |
+| `--stat` / `--detail` | `detail=manifest\|summary\|full` |
+| `--impact` | `impact=off\|changed\|repo` |
+| `--limit` / `--offset` | `limit` / `offset` |
+| `--snippet-lines` / `--max-hunks` | `snippet_lines` / `max_hunks` |
+| `--no-snippets` | `snippets=false` |
+| `-- <path>` / `--scope` | repeated `path` |
 | `--format` | `format` |
 | `--pretty` | `pretty=true` |
 
@@ -452,9 +551,14 @@ Tools:
 
 - `diff_worktree` — HEAD vs working tree, or HEAD vs index with `staged`.
 - `diff_range` — any two revisions, with optional `merge_base` and path filters.
-- `diff_files` — two source strings.
+- `diff_manifest` — cheap manifest (`--stat`), no parsing and no semantic
+  claims. Use it first on large changes.
+- `diff_files` — two source strings, including JSON/YAML/Markdown/SQL.
 
 MCP tools return TOON by default; pass `format: "json"` for the full contract.
+They accept `detail`, `impact`, `limit`, `offset`, `snippets`, `snippet_lines`,
+`max_hunks`, `impact_sites`, `min_confidence` and `public_only`. See
+[`examples/mcp-config.json`](examples/mcp-config.json).
 
 ## Design notes
 
@@ -468,9 +572,18 @@ describe the current implementation.
   equivalence.
 - Local scope handling is lightweight: shadowing and forward references are
   heuristics, not compiler guarantees.
-- `deep` and `auto` modes currently resolve to `fast`; whole-repo reference
-  indexing and caching are not implemented.
-- No docs/imports/dependency changes yet.
+- `deep` and `auto` modes currently resolve to `fast`; whole-repo indexed
+  reference graphs and caching are not implemented. `impact` is a textual scan
+  over the compared tree (`git grep`), not a type-checked reference graph.
+- JSON/YAML/Markdown/SQL extractors are heuristic line/structure parsers, not
+  full language parsers.
+- Dependency changes are line-oriented specifier lists; they are not resolved
+  packages or symbol-level import graphs.
+- C/C++ preprocessor macros are extracted as declarations, not expanded;
+  conditional branches are kept as branch-scoped declarations rather than one
+  canonical definition.
+- C/C++ macros are extracted and compared as declarations; they are not
+  expanded. Rust macro definitions/invocations remain unextracted.
 - No authentication, remote repository URLs or multi-tenant hosting for
   `cdiff-api`; run it locally.
 - Multi-commit ranges expose no single commit yet. A `--history` mode is future

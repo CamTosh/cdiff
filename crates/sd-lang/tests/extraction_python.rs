@@ -345,3 +345,26 @@ fn pep695_type_aliases_are_type_alias_symbols() {
     assert_eq!(changes[0].kind, ChangeType::Modify);
     assert_eq!(changes[0].symbol_kind, SymbolKind::TypeAlias);
 }
+
+#[test]
+fn legacy_assignment_aliases_are_type_aliases() {
+    let unit = parse("Alias = Original\nContainer = list[int]\nNAME = fallback\nvalue = 1\n");
+    assert_eq!(symbol(&unit, "Alias").kind, SymbolKind::TypeAlias);
+    assert_eq!(symbol(&unit, "Container").kind, SymbolKind::TypeAlias);
+    assert_eq!(symbol(&unit, "NAME").kind, SymbolKind::Const);
+    assert_eq!(symbol(&unit, "value").kind, SymbolKind::Var);
+}
+
+#[test]
+fn legacy_alias_rename_and_target_change_are_semantic() {
+    let old = parse("Alias = Original\n");
+    let new = parse("Alias2 = Original\n");
+    let changes = diff_changes("Alias = Original\n", "Alias2 = Original\n");
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(changes[0].kind, ChangeType::Rename);
+    let _ = (old, new);
+
+    let changes = diff_changes("Alias = Original\n", "Alias = Other\n");
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(changes[0].kind, ChangeType::Modify);
+}

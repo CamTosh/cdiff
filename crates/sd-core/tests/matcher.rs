@@ -39,6 +39,7 @@ fn symbol(file: &str, name: &str, body: &[&str], line: u32) -> Symbol {
         identity_hash: hash_identity("function", name, &signature_hash, &body_hash),
         shingles: shingles(&body_tokens, 3),
         is_public: true,
+        branch: None,
         parse_quality: ParseQuality::Ok,
     }
 }

@@ -1,17 +1,24 @@
-//! Tree-sitter language adapters for `cdiff`.
+//! Tree-sitter language adapters and document extractors for `cdiff`.
 //!
-//! Every supported [`Language`] is handled by exactly one [`LanguageAdapter`].
-//! The public entry point is still [`parse`]; the adapter registry behind it is
-//! exposed through [`adapter`], [`adapters`] and [`capabilities`] so callers and
-//! tests can inspect which languages and declaration classes are covered.
+//! Every supported code [`Language`] is handled by exactly one
+//! [`LanguageAdapter`]. JSON, YAML, Markdown and SQL are handled by the
+//! heuristic extractors in `src/documents/`; they are listed in
+//! [`Language::DOCUMENTS`], dispatch through the same [`parse`] entry point,
+//! and are deliberately outside the tree-sitter adapter registry.
+//!
+//! The adapter registry is exposed through [`adapter`], [`adapters`] and
+//! [`capabilities`] so callers and tests can inspect which code languages and
+//! declaration classes are covered.
 //!
 //! Adapters live in `src/adapters/`. TypeScript, Python and Go have dedicated
-//! extractors; the remaining languages share a language-agnostic C-like
+//! extractors; the remaining code languages share a language-agnostic C-like
 //! traversal engine (`src/clike/`) and supply only their declaration rules.
 
 mod adapters;
 mod clike;
 mod common;
+mod documents;
+mod imports;
 
 use sd_core::model::{FileUnit, Language};
 
@@ -122,5 +129,11 @@ pub fn capabilities(language: Language) -> Capabilities {
 ///
 /// This is the only extraction entry point used by `sd-engine`.
 pub fn parse(language: Language, path: &str, source: &str) -> FileUnit {
-    adapter(language).parse(path, source)
+    let unit = if language.is_document() {
+        documents::parse_document(language, path, source)
+    } else {
+        adapter(language).parse(path, source)
+    };
+    let imports = imports::extract(language, source);
+    unit.with_imports(imports)
 }

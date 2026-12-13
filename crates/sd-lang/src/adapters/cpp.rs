@@ -15,7 +15,7 @@ use crate::clike::{
 use crate::common::{field_text, generic_params, normalized_text, range};
 use crate::{Capabilities, LanguageAdapter, Support};
 
-use super::c::attribute_texts;
+use super::c::{attribute_texts, extract_typedefs, preprocessor_item};
 
 pub(crate) struct CppAdapter;
 
@@ -92,15 +92,7 @@ impl ClikeSpec for CppSpec {
     }
 
     fn should_recurse(&self, kind: &str) -> bool {
-        matches!(
-            kind,
-            "linkage_specification"
-                | "type_definition"
-                | "preproc_if"
-                | "preproc_ifdef"
-                | "preproc_elif"
-                | "preproc_else"
-        )
+        matches!(kind, "linkage_specification")
     }
 
     fn item_override(
@@ -111,6 +103,9 @@ impl ClikeSpec for CppSpec {
         container: Option<&Container>,
         extra: Extra,
     ) -> bool {
+        if preprocessor_item(walker, node, parent, container, extra.clone()) {
+            return true;
+        }
         match node.kind() {
             "namespace_definition" => {
                 namespace_definition(walker, node, parent, container);
@@ -126,7 +121,7 @@ impl ClikeSpec for CppSpec {
                 true
             }
             "type_definition" => {
-                walker.extract_classified(node, SymbolKind::TypeAlias, parent, container, extra);
+                extract_typedefs(walker, node, parent, container, extra);
                 walker.walk_children(node, parent, container);
                 true
             }
@@ -239,14 +234,14 @@ const CAPABILITIES: Capabilities = Capabilities {
     classes: Support::Full,
     interfaces: Support::NotApplicable,
     enums: Support::Full,
-    // `using X = ...` and simple `typedef` aliases are extracted; complex
-    // declarator forms are not.
-    type_aliases: Support::Partial,
+    // `using X = ...` and single/multiple `typedef` declarators, including
+    // function pointers and complex declarators, are extracted.
+    type_aliases: Support::Full,
     constructors: Support::Full,
     fields: Support::Full,
     constants: Support::Partial,
     modules: Support::Full,
-    macros: Support::None,
+    macros: Support::Full,
     decorators: Support::Full,
     generics: Support::Full,
     containers: Support::Full,

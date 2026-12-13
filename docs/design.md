@@ -88,7 +88,7 @@ CLI/HTTP/MCP ─> sd-format ─> sd-core
 The boundaries are enforced by `scripts/check-boundaries.sh`. Frontends must
 not parse source or run git; `sd-engine` must not know about clap, axum or MCP.
 
-Every language is a `LanguageAdapter` behind one interface; the registry
+Every code language is a `LanguageAdapter` behind one interface; the registry
 guarantees exactly one adapter per language. TypeScript/JavaScript share a
 dedicated JS/TS implementation and Python and Go have dedicated adapters. Rust,
 PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash have one adapter module each
@@ -191,7 +191,9 @@ versions, symbol changes (`changes`), structural changes
 (`container_changes`), file changes, locations, confidence, evidence,
 attributes, metadata, stats and warnings. Schema minor versions are additive:
 1.1 adds `container_changes`, `counts.containers` and
-`stats.container_changes`.
+`stats.container_changes`; 1.2 adds `detail`, `coverage`, `changes[].hunks`,
+`changes[].impact`, `pagination`, document formats and per-file manifest
+counts.
 
 TOON is a compact projection for LLM prompts, not a second contract. It
 flattens the response into tabular arrays:

@@ -2,14 +2,26 @@ use std::time::Instant;
 
 use similar::{ChangeTag, TextDiff};
 
+use crate::dependencies;
+use crate::detail::{attach_hunks, HunkSource};
 use crate::matcher;
 use crate::model::{FileUnit, ParseQuality};
-use crate::schema::{DiffResponse, EffectiveMode, Options, Stats, Timings, Warning};
+use crate::schema::{
+    Coverage, DiffResponse, EffectiveMode, Options, SkippedFile, Stats, Timings, Warning,
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InputTimings {
     pub load_ms: f64,
     pub parse_ms: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LineStats {
+    pub lines_changed: usize,
+    pub hunks: usize,
+    pub insertions: usize,
+    pub deletions: usize,
 }
 
 pub fn build_response(
@@ -24,8 +36,9 @@ pub fn build_response(
     let result = matcher::diff_units(old, new, options);
     let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
-    let (lines_changed, diff_hunks) = line_stats(old_source, new_source);
-    let files_changed = usize::from(old.source_hash != new.source_hash);
+    let line_stats = line_stats_full(old_source, new_source);
+    let changed = old.source_hash != new.source_hash;
+    let files_changed = usize::from(changed);
     let mut changes = result.changes;
     let mut container_changes = result.container_changes;
     if options.public_only {
@@ -44,8 +57,24 @@ pub fn build_response(
                 .unwrap_or(false)
         });
     }
+
+    // Snippets are attached before paging so every page carries its own
+    // snippets and the page boundary is independent of the caps.
+    let detail_start = Instant::now();
+    attach_hunks(
+        &mut changes,
+        &[HunkSource {
+            old_path: &old.path,
+            new_path: &new.path,
+            old: old_source,
+            new: new_source,
+        }],
+        options,
+    );
+    let detail_ms = detail_start.elapsed().as_secs_f64() * 1000.0;
+
     let semantic_changes = changes.len();
-    let latency_ms = input.load_ms + input.parse_ms + match_ms;
+    let latency_ms = input.load_ms + input.parse_ms + match_ms + detail_ms;
 
     let mut warnings = Vec::new();
     let mut warned = std::collections::BTreeSet::new();
@@ -56,49 +85,91 @@ pub fn build_response(
         warnings.push(Warning::parse_degraded(&new.path));
     }
 
+    // One inline comparison is one logical file: two sides of a renamed or
+    // moved file must not count twice in coverage.
+    let degraded = usize::from(
+        changed
+            && (old.parse_quality == ParseQuality::Degraded
+                || new.parse_quality == ParseQuality::Degraded),
+    );
+    let coverage = Coverage {
+        files_seen: files_changed,
+        files_parsed: files_changed,
+        files_degraded: degraded,
+        ..Default::default()
+    };
+
+    let dependency_changes: Vec<crate::schema::DependencyChange> =
+        dependencies::diff_units(old, new).into_iter().collect();
     let stats = Stats {
         files_changed,
-        lines_changed,
-        diff_hunks,
+        lines_changed: line_stats.lines_changed,
+        diff_hunks: line_stats.hunks,
         semantic_changes,
         container_changes: container_changes.len(),
+        file_changes: result.file_changes.len(),
+        files_parsed: files_changed,
+        files_skipped: 0,
+        insertions: line_stats.insertions,
+        deletions: line_stats.deletions,
         latency_ms,
         timings: Some(Timings {
             load_ms: Some(input.load_ms),
             parse_ms: Some(input.parse_ms),
             match_ms: Some(match_ms),
+            impact_ms: Some(0.0),
+            detail_ms: Some(detail_ms),
             render_ms: Some(0.0),
         }),
         cache: None,
     };
 
-    DiffResponse::new(
+    let mut response = DiffResponse::new(
         new.language,
-        options
-            .mode
-            .effective(usize::from(old.source_hash != new.source_hash)),
+        options.mode.effective(files_changed),
         changes,
         container_changes,
         result.file_changes,
-        Vec::new(),
+        dependency_changes,
         stats,
         warnings,
     )
+    .with_coverage(coverage);
+    response.detail = options.detail;
+    response
 }
 
 pub fn line_stats(old_source: &str, new_source: &str) -> (usize, usize) {
-    if old_source == new_source {
-        return (0, 0);
-    }
-    let diff = TextDiff::from_lines(old_source, new_source);
-    let changed = diff
-        .iter_all_changes()
-        .filter(|change| change.tag() != ChangeTag::Equal)
-        .count();
-    let hunks = diff.grouped_ops(3).len();
-    (changed, hunks)
+    let stats = line_stats_full(old_source, new_source);
+    (stats.lines_changed, stats.hunks)
 }
 
+pub fn line_stats_full(old_source: &str, new_source: &str) -> LineStats {
+    if old_source == new_source {
+        return LineStats::default();
+    }
+    let diff = TextDiff::from_lines(old_source, new_source);
+    let mut insertions = 0;
+    let mut deletions = 0;
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            ChangeTag::Insert => insertions += 1,
+            ChangeTag::Delete => deletions += 1,
+            ChangeTag::Equal => {}
+        }
+    }
+    let changed = insertions + deletions;
+    let hunks = diff.grouped_ops(3).len();
+    LineStats {
+        lines_changed: changed,
+        hunks,
+        insertions,
+        deletions,
+    }
+}
+
+/// Build an empty response with exact coverage. Used by transports when the
+/// diff contains no files at all.
 pub fn empty_response(
     language: crate::model::Language,
     options: &Options,
@@ -114,8 +185,16 @@ pub fn empty_response(
         Stats::default(),
         warnings,
     )
+    .with_coverage(Coverage::default())
 }
 
 pub fn effective_mode(options: &Options, changed_files: usize) -> EffectiveMode {
     options.mode.effective(changed_files)
+}
+
+pub fn skipped(path: &str, reason: crate::schema::SkipReason) -> SkippedFile {
+    SkippedFile {
+        path: path.to_string(),
+        reason,
+    }
 }

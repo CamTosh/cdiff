@@ -4,13 +4,17 @@ use std::str::FromStr;
 use std::time::Instant;
 
 use rayon::prelude::*;
+use sd_core::dependencies;
+use sd_core::detail::{attach_hunks, paginate, HunkSource};
+use sd_core::impact::{attach_impact, column_of, mark_not_checked, search_name, ReferenceHit};
 use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
 use sd_core::model::{Container, Language, ParseQuality, Symbol};
-use sd_core::pipeline::{build_response, line_stats, InputTimings};
+use sd_core::pipeline::{build_response, line_stats_full, InputTimings};
 use sd_core::schema::{
-    DiffRequest, DiffResponse, EffectiveMode, Options, RequestSource, Stats, Timings, Warning,
+    Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode, Options, RequestSource,
+    SkipReason, SkippedFile, Stats, Timings, Warning,
 };
-use sd_git::{GitFilePair, GitRepo};
+use sd_git::{GitFilePair, GitRepo, GrepSide};
 
 #[derive(Clone, Debug, Default)]
 pub struct GitSpec {
@@ -106,15 +110,22 @@ fn split_range(spec: &str, separator: &str) -> Result<(String, String), EngineEr
 }
 
 struct ParsedGitFile {
+    path: String,
     language: Option<Language>,
     old_symbols: Vec<Symbol>,
     new_symbols: Vec<Symbol>,
     old_containers: Vec<Container>,
     new_containers: Vec<Container>,
+    old_imports: Vec<String>,
+    new_imports: Vec<String>,
     warnings: Vec<Warning>,
     degraded_files: Vec<String>,
+    degraded: bool,
     lines_changed: usize,
     diff_hunks: usize,
+    insertions: usize,
+    deletions: usize,
+    skipped: Option<SkippedFile>,
 }
 
 fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
@@ -124,23 +135,42 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         .or(pair.old_path.as_deref())
         .unwrap_or("");
     let mut result = ParsedGitFile {
+        path: display_path.to_string(),
         language: None,
         old_symbols: Vec::new(),
         new_symbols: Vec::new(),
         old_containers: Vec::new(),
         new_containers: Vec::new(),
+        old_imports: Vec::new(),
+        new_imports: Vec::new(),
         warnings: Vec::new(),
         degraded_files: Vec::new(),
+        degraded: false,
         lines_changed: 0,
         diff_hunks: 0,
+        insertions: 0,
+        deletions: 0,
+        skipped: None,
     };
 
     let Some(language) = Language::from_extension(display_path) else {
+        if pair_sides_too_large(pair, options.max_file_bytes) {
+            result.skipped = Some(SkippedFile {
+                path: display_path.to_string(),
+                reason: SkipReason::TooLarge,
+            });
+            return result;
+        }
+        fill_line_stats(&mut result, pair);
         result.warnings.push(Warning {
             code: "unsupported_language".to_string(),
             message: format!("skipped {display_path}: unsupported file type"),
             file: Some(display_path.to_string()),
             symbol: None,
+        });
+        result.skipped = Some(SkippedFile {
+            path: display_path.to_string(),
+            reason: SkipReason::UnsupportedLanguage,
         });
         return result;
     };
@@ -151,6 +181,10 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
             file: Some(display_path.to_string()),
             symbol: None,
         });
+        result.skipped = Some(SkippedFile {
+            path: display_path.to_string(),
+            reason: SkipReason::NonUtf8,
+        });
         return result;
     }
     if pair.new_path.is_some() && pair.new_source.is_none() {
@@ -159,6 +193,10 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
             message: format!("skipped {display_path}: new side is not readable UTF-8"),
             file: Some(display_path.to_string()),
             symbol: None,
+        });
+        result.skipped = Some(SkippedFile {
+            path: display_path.to_string(),
+            reason: SkipReason::NonUtf8,
         });
         return result;
     }
@@ -177,8 +215,13 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
             file: Some(display_path.to_string()),
             symbol: None,
         });
+        result.skipped = Some(SkippedFile {
+            path: display_path.to_string(),
+            reason: SkipReason::TooLarge,
+        });
         return result;
     }
+    fill_line_stats(&mut result, pair);
 
     // Parse both sides of one file in parallel. Across files, the outer
     // `par_iter` lets rayon fill all cores; nested work is stolen by the same
@@ -201,23 +244,47 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         if unit.parse_quality == ParseQuality::Degraded {
             result.warnings.push(Warning::parse_degraded(old_path));
             result.degraded_files.push(old_path.to_string());
+            result.degraded = true;
         }
         result.old_symbols = unit.symbols;
         result.old_containers = unit.containers;
+        result.old_imports = unit.imports;
     }
     if let Some(unit) = new_unit {
         if unit.parse_quality == ParseQuality::Degraded {
             result.warnings.push(Warning::parse_degraded(new_path));
             result.degraded_files.push(new_path.to_string());
+            result.degraded = true;
         }
         result.new_symbols = unit.symbols;
         result.new_containers = unit.containers;
+        result.new_imports = unit.imports;
     }
 
-    let (lines, hunks) = line_stats(old_source, new_source);
-    result.lines_changed = lines;
-    result.diff_hunks = hunks;
     result
+}
+
+fn pair_sides_too_large(pair: &GitFilePair, limit: usize) -> bool {
+    pair.old_source.as_deref().map(str::len).unwrap_or(0) > limit
+        || pair.new_source.as_deref().map(str::len).unwrap_or(0) > limit
+}
+
+/// Fill textual line stats for readable sides, including formats that have no
+/// semantic adapter. Callers check the size limit first.
+fn fill_line_stats(result: &mut ParsedGitFile, pair: &GitFilePair) {
+    let sides_readable = (pair.old_path.is_none() || pair.old_source.is_some())
+        && (pair.new_path.is_none() || pair.new_source.is_some());
+    if !sides_readable {
+        return;
+    }
+    let stats = line_stats_full(
+        pair.old_source.as_deref().unwrap_or(""),
+        pair.new_source.as_deref().unwrap_or(""),
+    );
+    result.lines_changed = stats.lines_changed;
+    result.diff_hunks = stats.hunks;
+    result.insertions = stats.insertions;
+    result.deletions = stats.deletions;
 }
 
 pub struct Engine;
@@ -292,6 +359,13 @@ impl Engine {
         let new_path = new_path
             .map(str::to_string)
             .unwrap_or_else(|| old_path.clone());
+
+        if options.detail == Detail::Manifest {
+            return Ok(inline_manifest_response(
+                language, old_source, new_source, &old_path, &new_path, options,
+            ));
+        }
+
         let parse_start = Instant::now();
         let (old_unit, new_unit) = std::thread::scope(|scope| {
             let old = scope.spawn(|| sd_lang::parse(language, &old_path, old_source));
@@ -302,7 +376,7 @@ impl Engine {
             Ok::<_, EngineError>((old, new))
         })?;
         let parse_ms = parse_start.elapsed().as_secs_f64() * 1000.0;
-        Ok(build_response(
+        let mut response = build_response(
             &old_unit,
             &new_unit,
             old_source,
@@ -312,7 +386,11 @@ impl Engine {
                 load_ms: 0.0,
                 parse_ms,
             },
-        ))
+        );
+        response.detail = options.detail;
+        apply_inline_impact(&mut response, new_source, &new_path, options);
+        response.pagination = paginate(&mut response, options);
+        Ok(response)
     }
 
     pub fn diff_git(spec: &GitSpec, options: &Options) -> Result<DiffResponse, EngineError> {
@@ -324,6 +402,15 @@ impl Engine {
         };
         let git_repo = GitRepo::open(repo_path).map_err(EngineError::git)?;
         let load_start = Instant::now();
+
+        if options.detail == Detail::Manifest {
+            let manifest = git_repo
+                .manifest(&from, &to, merge_base, &spec.paths)
+                .map_err(EngineError::git)?;
+            let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+            return Ok(manifest_response(manifest, &spec.paths, load_ms, options));
+        }
+
         let git_diff = git_repo
             .diff(&from, &to, merge_base, &spec.paths)
             .map_err(EngineError::git)?;
@@ -353,17 +440,33 @@ impl Engine {
         let mut languages: BTreeSet<&'static str> = BTreeSet::new();
         let mut first_language: Option<Language> = None;
         let mut degraded_files: BTreeSet<String> = BTreeSet::new();
-        let mut files_changed = 0usize;
+        let mut skipped: Vec<SkippedFile> = Vec::new();
         let mut lines_changed = 0usize;
         let mut diff_hunks = 0usize;
+        let mut insertions = 0usize;
+        let mut deletions = 0usize;
+        let mut files_parsed = 0usize;
+        let mut files_degraded = 0usize;
+        let mut dependency_changes = Vec::new();
 
         for parsed in parsed_files {
+            if let Some(change) =
+                dependencies::diff_imports(&parsed.path, &parsed.old_imports, &parsed.new_imports)
+            {
+                dependency_changes.push(change);
+            }
+            if parsed.degraded {
+                files_degraded += 1;
+            }
             if let Some(language) = parsed.language {
-                files_changed += 1;
+                files_parsed += 1;
                 languages.insert(language.as_str());
                 if first_language.is_none() {
                     first_language = Some(language);
                 }
+            }
+            if let Some(skipped_file) = parsed.skipped {
+                skipped.push(skipped_file);
             }
             warnings.extend(parsed.warnings);
             for file in parsed.degraded_files {
@@ -375,12 +478,14 @@ impl Engine {
             new_containers.extend(parsed.new_containers);
             lines_changed += parsed.lines_changed;
             diff_hunks += parsed.diff_hunks;
+            insertions += parsed.insertions;
+            deletions += parsed.deletions;
         }
         let parse_ms = parse_start.elapsed().as_secs_f64() * 1000.0;
 
         let mut context = MatchContext {
             file_changes: git_diff.file_changes.clone(),
-            degraded_files: degraded_files.into_iter().collect(),
+            degraded_files: degraded_files.iter().cloned().collect(),
             ..Default::default()
         };
         for (old_path, new_path) in &git_diff.file_moves {
@@ -390,7 +495,7 @@ impl Engine {
         }
 
         let match_start = Instant::now();
-        let result = diff_symbols_with_containers(
+        let mut result = diff_symbols_with_containers(
             &old_symbols,
             &new_symbols,
             &old_containers,
@@ -400,17 +505,158 @@ impl Engine {
         );
         let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
+        // Attach hunks while the sources are still owned by `git_diff`.
+        let hunk_sources: Vec<HunkSource<'_>> = git_diff
+            .pairs
+            .iter()
+            .map(|pair| {
+                let display = pair
+                    .new_path
+                    .as_deref()
+                    .or(pair.old_path.as_deref())
+                    .unwrap_or("");
+                HunkSource {
+                    old_path: pair.old_path.as_deref().unwrap_or(display),
+                    new_path: pair.new_path.as_deref().unwrap_or(display),
+                    old: pair.old_source.as_deref().unwrap_or(""),
+                    new: pair.new_source.as_deref().unwrap_or(""),
+                }
+            })
+            .collect();
+        let detail_start = Instant::now();
+        attach_hunks(&mut result.changes, &hunk_sources, options);
+        let detail_ms = detail_start.elapsed().as_secs_f64() * 1000.0;
+
+        let mut excluded_paths: Vec<String> = Vec::new();
+        let mut excluded_files = 0usize;
+        let mut excluded_truncated = false;
+        if !spec.paths.is_empty() {
+            match git_repo.changed_file_entries(&from, &to, merge_base) {
+                Ok(all_entries) => {
+                    let scoped: BTreeSet<&str> = git_diff
+                        .pairs
+                        .iter()
+                        .flat_map(|pair| [pair.old_path.as_deref(), pair.new_path.as_deref()])
+                        .flatten()
+                        .collect();
+                    let mut excluded: Vec<String> = Vec::new();
+                    let mut split: Vec<String> = Vec::new();
+                    for entry in &all_entries {
+                        let old_in = entry
+                            .old_path
+                            .as_deref()
+                            .map(|path| scoped.contains(path))
+                            .unwrap_or(false);
+                        let new_in = entry
+                            .new_path
+                            .as_deref()
+                            .map(|path| scoped.contains(path))
+                            .unwrap_or(false);
+                        if entry.old_path.is_some() && entry.new_path.is_some() && old_in != new_in
+                        {
+                            // A rename whose other side is outside the scope.
+                            // `git diff` represents the in-scope side as an
+                            // add or delete, so do not count the other side as
+                            // excluded, but say that the view is split.
+                            split.push(
+                                entry
+                                    .new_path
+                                    .clone()
+                                    .or_else(|| entry.old_path.clone())
+                                    .unwrap_or_default(),
+                            );
+                        }
+                        if !(old_in || new_in) {
+                            excluded.push(
+                                entry
+                                    .new_path
+                                    .clone()
+                                    .or_else(|| entry.old_path.clone())
+                                    .unwrap_or_default(),
+                            );
+                        }
+                    }
+                    if !split.is_empty() {
+                        split.sort();
+                        split.dedup();
+                        warnings.push(Warning {
+                            code: "path_scope_split_rename".to_string(),
+                            message: format!(
+                                "path scope split a rename or move; only one side was analyzed: {}",
+                                split.join(", ")
+                            ),
+                            file: None,
+                            symbol: None,
+                        });
+                    }
+                    excluded.sort();
+                    excluded.dedup();
+                    excluded_files = excluded.len();
+                    if excluded.len() > options.max_skipped_files {
+                        excluded.truncate(options.max_skipped_files);
+                        excluded_truncated = true;
+                    }
+                    excluded_paths = excluded;
+                }
+                Err(error) => {
+                    warnings.push(Warning {
+                        code: "scope_count_failed".to_string(),
+                        message: format!(
+                            "could not list changed files outside the path scope: {error}"
+                        ),
+                        file: None,
+                        symbol: None,
+                    });
+                }
+            }
+        }
+        let mut coverage = Coverage {
+            files_seen: git_diff.pairs.len(),
+            files_parsed,
+            files_skipped: git_diff.pairs.len().saturating_sub(files_parsed),
+            files_degraded,
+            skipped,
+            skipped_truncated: false,
+            scope: spec.paths.clone(),
+            excluded_files,
+            excluded: excluded_paths,
+            excluded_truncated,
+            manifest_only: false,
+            impact_scan: None,
+        };
+        coverage.files_skipped = coverage.files_seen.saturating_sub(coverage.files_parsed);
+        coverage = coverage.clip(options.max_skipped_files);
+
+        let impact_start = Instant::now();
+        apply_git_impact(
+            &mut result.changes,
+            &git_repo,
+            &to,
+            &git_diff,
+            options,
+            &mut warnings,
+            &mut coverage,
+        );
+        let impact_ms = impact_start.elapsed().as_secs_f64() * 1000.0;
+
         let stats = Stats {
-            files_changed,
+            files_changed: git_diff.pairs.len(),
             lines_changed,
             diff_hunks,
             semantic_changes: result.changes.len(),
             container_changes: result.container_changes.len(),
-            latency_ms: load_ms + parse_ms + match_ms,
+            file_changes: result.file_changes.len(),
+            files_parsed,
+            files_skipped: coverage.files_skipped,
+            insertions,
+            deletions,
+            latency_ms: load_ms + parse_ms + match_ms + impact_ms + detail_ms,
             timings: Some(Timings {
                 load_ms: Some(load_ms),
                 parse_ms: Some(parse_ms),
                 match_ms: Some(match_ms),
+                impact_ms: Some(impact_ms),
+                detail_ms: Some(detail_ms),
                 render_ms: Some(0.0),
             }),
             cache: None,
@@ -423,14 +669,19 @@ impl Engine {
             result.changes,
             result.container_changes,
             result.file_changes,
-            Vec::new(),
+            dependency_changes,
             stats,
             warnings,
-        );
+        )
+        .with_coverage(coverage);
         if languages.len() > 1 {
             response.language = "mixed".to_string();
+        } else if languages.is_empty() {
+            response.language = "unknown".to_string();
         }
         response.commit = git_diff.commit;
+        response.detail = options.detail;
+        response.pagination = paginate(&mut response, options);
         Ok(response)
     }
 
@@ -439,6 +690,383 @@ impl Engine {
             repo: repo.unwrap_or_else(|| ".".to_string()),
             ..Default::default()
         }
+    }
+}
+
+fn inline_manifest_response(
+    language: Language,
+    old_source: &str,
+    new_source: &str,
+    old_path: &str,
+    new_path: &str,
+    options: &Options,
+) -> DiffResponse {
+    let stats = line_stats_full(old_source, new_source);
+    let renamed = old_path != new_path;
+    let changed = old_source != new_source || renamed;
+    let files_seen = usize::from(changed);
+    let mut skipped = Vec::new();
+    if changed {
+        skipped.push(SkippedFile {
+            path: new_path.to_string(),
+            reason: SkipReason::ManifestOnly,
+        });
+    }
+    let coverage = Coverage {
+        files_seen,
+        files_parsed: 0,
+        files_skipped: files_seen,
+        files_degraded: 0,
+        skipped,
+        scope: Vec::new(),
+        excluded_files: 0,
+        excluded: Vec::new(),
+        excluded_truncated: false,
+        manifest_only: true,
+        ..Default::default()
+    };
+    let stats = Stats {
+        file_changes: usize::from(changed),
+        files_changed: files_seen,
+        lines_changed: stats.lines_changed,
+        diff_hunks: stats.hunks,
+        insertions: stats.insertions,
+        deletions: stats.deletions,
+        latency_ms: 0.0,
+        timings: Some(Timings {
+            load_ms: Some(0.0),
+            parse_ms: Some(0.0),
+            match_ms: Some(0.0),
+            impact_ms: Some(0.0),
+            detail_ms: Some(0.0),
+            render_ms: Some(0.0),
+        }),
+        ..Default::default()
+    };
+    let file_changes = if renamed {
+        vec![sd_core::schema::FileChange {
+            kind: sd_core::schema::FileChangeType::Rename,
+            old_path: Some(old_path.to_string()),
+            new_path: Some(new_path.to_string()),
+            confidence: 1.0,
+            attributes: Default::default(),
+            insertions: None,
+            deletions: None,
+        }]
+    } else if old_source != new_source {
+        vec![sd_core::schema::FileChange {
+            kind: sd_core::schema::FileChangeType::Modify,
+            old_path: None,
+            new_path: Some(new_path.to_string()),
+            confidence: 1.0,
+            attributes: Default::default(),
+            insertions: Some(stats.insertions),
+            deletions: Some(stats.deletions),
+        }]
+    } else {
+        Vec::new()
+    };
+    let response = DiffResponse::new(
+        language,
+        EffectiveMode::Fast,
+        Vec::new(),
+        Vec::new(),
+        file_changes,
+        Vec::new(),
+        stats,
+        Vec::new(),
+    )
+    .as_manifest(coverage);
+    let _ = options;
+    response
+}
+
+fn manifest_response(
+    manifest: sd_git::GitManifest,
+    scope: &[String],
+    load_ms: f64,
+    options: &Options,
+) -> DiffResponse {
+    let mut languages: BTreeSet<&'static str> = BTreeSet::new();
+    let mut first_language: Option<Language> = None;
+    for entry in &manifest.entries {
+        if let Some(language) = Language::from_extension(entry.display_path()) {
+            languages.insert(language.as_str());
+            if first_language.is_none() {
+                first_language = Some(language);
+            }
+        }
+    }
+    let file_changes: Vec<sd_core::schema::FileChange> = manifest
+        .entries
+        .iter()
+        .filter_map(|entry| entry.file_change())
+        .collect();
+    let skipped: Vec<SkippedFile> = manifest
+        .entries
+        .iter()
+        .take(options.max_skipped_files)
+        .map(|entry| SkippedFile {
+            path: entry.display_path().to_string(),
+            reason: SkipReason::ManifestOnly,
+        })
+        .collect();
+    let coverage = Coverage {
+        files_seen: manifest.entries.len(),
+        files_parsed: 0,
+        files_skipped: manifest.entries.len(),
+        files_degraded: 0,
+        skipped,
+        skipped_truncated: manifest.entries.len() > options.max_skipped_files,
+        scope: scope.to_vec(),
+        excluded_files: manifest.excluded_files,
+        excluded: manifest
+            .excluded_paths
+            .iter()
+            .take(options.max_skipped_files)
+            .cloned()
+            .collect(),
+        excluded_truncated: manifest.excluded_paths.len() > options.max_skipped_files,
+        manifest_only: true,
+        impact_scan: None,
+    };
+    let stats = Stats {
+        file_changes: file_changes.len(),
+        files_changed: manifest.entries.len(),
+        lines_changed: manifest.insertions + manifest.deletions,
+        insertions: manifest.insertions,
+        deletions: manifest.deletions,
+        latency_ms: load_ms,
+        timings: Some(Timings {
+            load_ms: Some(load_ms),
+            parse_ms: Some(0.0),
+            match_ms: Some(0.0),
+            impact_ms: Some(0.0),
+            detail_ms: Some(0.0),
+            render_ms: Some(0.0),
+        }),
+        ..Default::default()
+    };
+    let mut response = DiffResponse::new(
+        first_language.unwrap_or(Language::TypeScript),
+        EffectiveMode::Fast,
+        Vec::new(),
+        Vec::new(),
+        file_changes,
+        Vec::new(),
+        stats,
+        manifest
+            .warnings
+            .iter()
+            .map(|message| Warning {
+                code: "file_skipped".to_string(),
+                message: message.clone(),
+                file: None,
+                symbol: None,
+            })
+            .collect(),
+    )
+    .as_manifest(coverage);
+    if languages.len() > 1 {
+        response.language = "mixed".to_string();
+    } else if languages.is_empty() {
+        response.language = "unknown".to_string();
+    }
+    response.commit = manifest.commit;
+    response.pagination = paginate(&mut response, options);
+    response
+}
+
+fn impact_patterns(changes: &[sd_core::schema::Change]) -> Vec<String> {
+    changes
+        .iter()
+        .filter_map(search_name)
+        .map(|(name, _)| name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn hit_column(text: &str, patterns: &[String]) -> u32 {
+    patterns
+        .iter()
+        .filter(|pattern| sd_core::impact::contains_identifier(text, pattern))
+        .map(|pattern| column_of(text, pattern))
+        .min()
+        .unwrap_or(1)
+}
+
+fn apply_inline_impact(
+    response: &mut DiffResponse,
+    new_source: &str,
+    new_path: &str,
+    options: &Options,
+) {
+    if options.detail != Detail::Full {
+        return;
+    }
+    if options.impact == ImpactMode::Off {
+        mark_not_checked(
+            &mut response.changes,
+            "impact checks disabled (--impact off)",
+        );
+        return;
+    }
+    let patterns = impact_patterns(&response.changes);
+    if patterns.is_empty() {
+        return;
+    }
+    let file = response
+        .changes
+        .iter()
+        .find_map(|change| change.new.as_ref().map(|location| location.file.clone()))
+        .unwrap_or_else(|| new_path.to_string());
+    let mut hits = Vec::new();
+    for (idx, line) in new_source.lines().enumerate() {
+        if patterns
+            .iter()
+            .any(|pattern| sd_core::impact::contains_identifier(line, pattern))
+        {
+            hits.push(ReferenceHit {
+                file: file.clone(),
+                line: idx as u32 + 1,
+                column: hit_column(line, &patterns),
+                text: line.to_string(),
+            });
+        }
+    }
+    attach_impact(
+        &mut response.changes,
+        &hits,
+        "inline:new",
+        options.impact_sites,
+        false,
+        Some("textual scan of the supplied new source only; use git mode to check the whole repository".to_string()),
+    );
+    response.coverage.impact_scan = Some(sd_core::schema::ImpactScan {
+        scope: "inline:new".to_string(),
+        files_scanned: 1,
+        truncated: false,
+    });
+}
+
+fn apply_git_impact(
+    changes: &mut [sd_core::schema::Change],
+    repo: &GitRepo,
+    to: &str,
+    diff: &sd_git::GitDiff,
+    options: &Options,
+    warnings: &mut Vec<Warning>,
+    coverage: &mut Coverage,
+) {
+    if options.detail != Detail::Full {
+        return;
+    }
+    if options.impact == ImpactMode::Off {
+        mark_not_checked(changes, "impact checks disabled (--impact off)");
+        return;
+    }
+    let patterns = impact_patterns(changes);
+    if patterns.is_empty() {
+        return;
+    }
+    if options.impact == ImpactMode::Changed {
+        let mut hits = Vec::new();
+        let mut files_scanned = 0usize;
+        for pair in &diff.pairs {
+            let Some(source) = pair.new_source.as_deref() else {
+                continue;
+            };
+            let path = pair
+                .new_path
+                .as_deref()
+                .or(pair.old_path.as_deref())
+                .unwrap_or("");
+            files_scanned += 1;
+            for (idx, line) in source.lines().enumerate() {
+                if patterns
+                    .iter()
+                    .any(|pattern| sd_core::impact::contains_identifier(line, pattern))
+                {
+                    hits.push(ReferenceHit {
+                        file: path.to_string(),
+                        line: idx as u32 + 1,
+                        column: hit_column(line, &patterns),
+                        text: line.to_string(),
+                    });
+                }
+            }
+        }
+        attach_impact(
+            changes,
+            &hits,
+            "changed_files",
+            options.impact_sites,
+            false,
+            Some(
+                "textual scan of changed files only; pass --impact repo to search the whole tree"
+                    .to_string(),
+            ),
+        );
+        coverage.impact_scan = Some(sd_core::schema::ImpactScan {
+            scope: "changed_files".to_string(),
+            files_scanned,
+            truncated: false,
+        });
+        return;
+    }
+
+    let side = grep_side(to);
+    let scope = match side {
+        GrepSide::Worktree => "repo:worktree".to_string(),
+        GrepSide::Index => "repo:index".to_string(),
+        GrepSide::Revision(ref rev) => format!("repo:{rev}"),
+    };
+    match repo.grep(&patterns, &side) {
+        Ok(result) => {
+            let hits: Vec<ReferenceHit> = result
+                .hits
+                .iter()
+                .map(|hit| ReferenceHit {
+                    file: hit.file.clone(),
+                    line: hit.line,
+                    column: hit_column(&hit.text, &patterns),
+                    text: hit.text.clone(),
+                })
+                .collect();
+            attach_impact(
+                changes,
+                &hits,
+                scope.clone(),
+                options.impact_sites,
+                result.truncated,
+                None,
+            );
+            coverage.impact_scan = Some(sd_core::schema::ImpactScan {
+                scope,
+                files_scanned: result.files_scanned,
+                truncated: result.truncated,
+            });
+        }
+        Err(error) => {
+            warnings.push(Warning {
+                code: "impact_unavailable".to_string(),
+                message: format!("reference check could not run: {error}"),
+                file: None,
+                symbol: None,
+            });
+            mark_not_checked(changes, "reference scan failed; see warnings");
+        }
+    }
+}
+
+fn grep_side(to: &str) -> GrepSide {
+    if to.eq_ignore_ascii_case("WORKTREE") {
+        GrepSide::Worktree
+    } else if to.eq_ignore_ascii_case("INDEX") {
+        GrepSide::Index
+    } else {
+        GrepSide::Revision(to.to_string())
     }
 }
 
@@ -459,6 +1087,10 @@ fn default_path(language: Language) -> &'static str {
         Language::Swift => "input.swift",
         Language::Ruby => "input.rb",
         Language::Bash => "input.sh",
+        Language::Json => "input.json",
+        Language::Yaml => "input.yaml",
+        Language::Sql => "input.sql",
+        Language::Markdown => "input.md",
     }
 }
 
@@ -630,6 +1262,53 @@ mod tests {
                 assert_eq!(location.file, "src/new.ts", "{:?}", change.kind);
             }
         }
+    }
+
+    #[test]
+    fn inline_manifest_reports_a_rename_even_with_identical_content() {
+        let source = "export function keep(a: number) { return a; }\n";
+        let response = Engine::diff_inline(
+            Language::TypeScript,
+            source,
+            source,
+            Some("src/old.ts"),
+            Some("src/new.ts"),
+            &Options {
+                detail: Detail::Manifest,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(response.detail, Detail::Manifest);
+        assert_eq!(response.coverage.files_seen, 1);
+        assert!(!response.file_changes.is_empty());
+        assert_eq!(
+            response.file_changes[0].kind,
+            sd_core::schema::FileChangeType::Rename
+        );
+    }
+
+    #[test]
+    fn inline_manifest_reports_a_content_change_in_file_changes() {
+        let response = Engine::diff_inline(
+            Language::TypeScript,
+            "export const a = 1;\n",
+            "export const a = 2;\n",
+            Some("src/a.ts"),
+            Some("src/a.ts"),
+            &Options {
+                detail: Detail::Manifest,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(response.detail, Detail::Manifest);
+        assert_eq!(response.file_changes.len(), 1);
+        assert_eq!(
+            response.file_changes[0].kind,
+            sd_core::schema::FileChangeType::Modify
+        );
+        assert!(response.file_changes[0].insertions.is_some());
     }
 
     #[test]

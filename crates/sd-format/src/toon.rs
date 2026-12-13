@@ -15,6 +15,10 @@ struct ToonReport<'a> {
     counts: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     commit: Option<String>,
+    detail: &'a str,
+    coverage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<String>,
     files: Vec<FileRow<'a>>,
     changes: Vec<ChangeRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -24,7 +28,19 @@ struct ToonReport<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     signatures: Vec<SignatureRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    branches: Vec<BranchRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     file_changes: Vec<FileChangeRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dependencies: Vec<DependencyRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hunks: Vec<HunkRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    impact: Vec<ImpactRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<SkippedRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    excluded: Vec<PathRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<WarningRow<'a>>,
 }
@@ -80,11 +96,59 @@ struct SignatureRow<'a> {
 }
 
 #[derive(Serialize)]
+struct DependencyRow {
+    file: usize,
+    added: String,
+    removed: String,
+}
+
+#[derive(Serialize)]
+struct BranchRow<'a> {
+    n: usize,
+    before: &'a str,
+    after: &'a str,
+}
+
+#[derive(Serialize)]
 struct FileChangeRow {
     #[serde(rename = "type")]
     change_type: &'static str,
     from: usize,
     to: usize,
+    add: String,
+    del: String,
+}
+
+#[derive(Serialize)]
+struct HunkRow {
+    n: usize,
+    old: String,
+    new: String,
+    removed: String,
+    added: String,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct ImpactRow {
+    n: usize,
+    kind: &'static str,
+    status: &'static str,
+    refs: usize,
+    scope: String,
+    sites: String,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct SkippedRow<'a> {
+    path: &'a str,
+    reason: &'a str,
+}
+
+#[derive(Serialize)]
+struct PathRow<'a> {
+    path: &'a str,
 }
 
 #[derive(Serialize)]
@@ -125,6 +189,12 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             paths.insert(file.as_str());
         }
     }
+    for change in &response.dependency_changes {
+        paths.insert(change.file.as_str());
+    }
+    for skipped in &response.coverage.skipped {
+        paths.insert(skipped.path.as_str());
+    }
 
     let files: Vec<FileRow<'_>> = paths
         .iter()
@@ -140,6 +210,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
     let mut changes = Vec::with_capacity(response.changes.len());
     let mut renames = Vec::new();
     let mut signatures = Vec::new();
+    let mut branches = Vec::new();
     for (idx, change) in response.changes.iter().enumerate() {
         let n = idx + 1;
         let (of, ol) = change
@@ -217,6 +288,23 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             });
         }
 
+        if let Some(branch) = change
+            .attributes
+            .get("branch")
+            .and_then(|value| value.as_object())
+        {
+            branches.push(BranchRow {
+                n,
+                before: branch
+                    .get("before")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unconditional"),
+                after: branch
+                    .get("after")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unconditional"),
+            });
+        }
         if let Some(signature) = change
             .attributes
             .get("signature")
@@ -233,6 +321,115 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             signatures.push(SignatureRow { n, before, after });
         }
     }
+
+    let mut hunks = Vec::new();
+    let mut impacts = Vec::new();
+    for (idx, change) in response.changes.iter().enumerate() {
+        let n = idx + 1;
+        for hunk in &change.hunks {
+            let old = hunk
+                .old
+                .map(|range| format!("{}-{}", range.start_line, range.end_line))
+                .unwrap_or_default();
+            let new = hunk
+                .new
+                .map(|range| format!("{}-{}", range.start_line, range.end_line))
+                .unwrap_or_default();
+            hunks.push(HunkRow {
+                n,
+                old,
+                new,
+                removed: hunk
+                    .removed
+                    .iter()
+                    .map(|line| format!("-{line}"))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+                added: hunk
+                    .added
+                    .iter()
+                    .map(|line| format!("+{line}"))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+                truncated: hunk.truncated,
+            });
+        }
+        if let Some(impact) = &change.impact {
+            impacts.push(ImpactRow {
+                n,
+                kind: match impact.kind {
+                    sd_core::schema::ImpactKind::StaleReferences => "stale",
+                    sd_core::schema::ImpactKind::CallSites => "calls",
+                },
+                status: match impact.status {
+                    sd_core::schema::ImpactStatus::ReferencesFound => "found",
+                    sd_core::schema::ImpactStatus::NoReferencesFound => "none",
+                    sd_core::schema::ImpactStatus::NotChecked => "unchecked",
+                },
+                refs: impact.references,
+                scope: impact.scope.clone(),
+                sites: impact
+                    .sites
+                    .iter()
+                    .map(|site| format!("{}:{}", site.file, site.line))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+                truncated: impact.truncated,
+            });
+        }
+    }
+
+    let skipped: Vec<SkippedRow<'_>> = response
+        .coverage
+        .skipped
+        .iter()
+        .map(|skipped| SkippedRow {
+            path: &skipped.path,
+            reason: skipped.reason.as_str(),
+        })
+        .collect();
+    let excluded: Vec<PathRow<'_>> = response
+        .coverage
+        .excluded
+        .iter()
+        .map(|path| PathRow { path })
+        .collect();
+
+    let scope = if response.coverage.scope.is_empty() {
+        String::new()
+    } else {
+        format!(" scope={}", response.coverage.scope.join(","))
+    };
+    let coverage = format!(
+        "seen={} parsed={} skipped={} degraded={} excluded={} manifest={} skipped_truncated={}{}",
+        response.coverage.files_seen,
+        response.coverage.files_parsed,
+        response.coverage.files_skipped,
+        response.coverage.files_degraded,
+        response.coverage.excluded_files,
+        response.coverage.manifest_only,
+        response.coverage.skipped_truncated,
+        scope
+    );
+
+    let page = response.pagination.as_ref().map(|pagination| {
+        let mut text = format!(
+            "changes {}/{} (offset {}, limit {}), containers {}/{}, file rows {}/{}",
+            pagination.changes.returned,
+            pagination.changes.total,
+            pagination.changes.offset,
+            pagination.changes.limit,
+            pagination.container_changes.returned,
+            pagination.container_changes.total,
+            pagination.files.returned,
+            pagination.files.total
+        );
+        if let Some(hint) = &pagination.hint {
+            text.push_str("; ");
+            text.push_str(hint);
+        }
+        text
+    });
 
     let container_changes: Vec<ContainerRow<'_>> = response
         .container_changes
@@ -303,6 +500,34 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             change_type: file_change_code(change.kind),
             from: file_id(change.old_path.as_deref()),
             to: file_id(change.new_path.as_deref()),
+            add: change
+                .insertions
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            del: change
+                .deletions
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        })
+        .collect();
+
+    let dependencies: Vec<DependencyRow> = response
+        .dependency_changes
+        .iter()
+        .map(|change| DependencyRow {
+            file: file_id(Some(change.file.as_str())),
+            added: change
+                .added
+                .iter()
+                .map(|import| format!("+{import}"))
+                .collect::<Vec<_>>()
+                .join("|"),
+            removed: change
+                .removed
+                .iter()
+                .map(|import| format!("-{import}"))
+                .collect::<Vec<_>>()
+                .join("|"),
         })
         .collect();
 
@@ -324,17 +549,27 @@ pub fn render(response: &DiffResponse) -> Result<String> {
     let report = ToonReport {
         v: &response.schema_version,
         lang: &response.language,
-        summary: format!(
-            "{} {}, {} container {}, {} {}, {} lines, {:.0}ms",
-            response.stats.semantic_changes,
-            plural(response.stats.semantic_changes, "change", "changes"),
-            response.stats.container_changes,
-            plural(response.stats.container_changes, "change", "changes"),
-            response.stats.files_changed,
-            plural(response.stats.files_changed, "file", "files"),
-            response.stats.lines_changed,
-            response.stats.latency_ms
-        ),
+        summary: if response.detail == sd_core::schema::Detail::Manifest {
+            response.summary.clone()
+        } else {
+            let mut summary = format!(
+                "{} {}, {} container {}, {} file {}, {} of {} parsed, {} lines, {:.0}ms",
+                response.stats.semantic_changes,
+                plural(response.stats.semantic_changes, "change", "changes"),
+                response.stats.container_changes,
+                plural(response.stats.container_changes, "change", "changes"),
+                response.stats.file_changes,
+                plural(response.stats.file_changes, "change", "changes"),
+                response.stats.files_parsed,
+                response.stats.files_changed,
+                response.stats.lines_changed,
+                response.stats.latency_ms
+            );
+            if response.stats.files_skipped > 0 {
+                summary.push_str(&format!(", {} unparsed", response.stats.files_skipped));
+            }
+            summary
+        },
         risk: response.risk.level.as_str(),
         risk_reasons: response.risk.reasons.iter().map(String::as_str).collect(),
         counts: format!(
@@ -348,12 +583,21 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             response.counts.containers
         ),
         commit,
+        detail: response.detail.as_str(),
+        coverage,
+        page,
         files,
         changes,
         container_changes,
         renames,
         signatures,
+        branches,
         file_changes,
+        dependencies,
+        hunks,
+        impact: impacts,
+        skipped,
+        excluded,
         warnings,
     };
 
@@ -373,6 +617,7 @@ fn symbol_kind_code(kind: SymbolKind) -> &'static str {
         SymbolKind::Var => "var",
         SymbolKind::Module => "mod",
         SymbolKind::Field => "field",
+        SymbolKind::Macro => "mac",
     }
 }
 
@@ -400,5 +645,6 @@ fn file_change_code(kind: FileChangeType) -> &'static str {
         FileChangeType::Remove => "remove",
         FileChangeType::Rename => "rename",
         FileChangeType::Move => "move",
+        FileChangeType::Modify => "modify",
     }
 }

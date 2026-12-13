@@ -11,10 +11,6 @@ macro_rules! languages {
         }
 
         impl Language {
-            /// Every supported language, generated from the same list as the
-            /// enum and `as_str`, so the three cannot drift apart.
-            pub const ALL: &'static [Language] = &[$(Language::$variant),+];
-
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(Language::$variant => $name,)+
@@ -40,9 +36,51 @@ languages! {
     Swift => "swift",
     Ruby => "ruby",
     Bash => "bash",
+    Json => "json",
+    Yaml => "yaml",
+    Sql => "sql",
+    Markdown => "markdown",
 }
 
 impl Language {
+    /// Code languages backed by a tree-sitter adapter.
+    ///
+    /// Document formats are deliberately not in `ALL`: they are handled by the
+    /// heuristic extractors in `sd_lang::documents`, not by a grammar adapter.
+    /// See [`Language::DOCUMENTS`].
+    pub const ALL: &'static [Language] = &[
+        Language::TypeScript,
+        Language::JavaScript,
+        Language::Tsx,
+        Language::Python,
+        Language::Go,
+        Language::Rust,
+        Language::Php,
+        Language::C,
+        Language::Cpp,
+        Language::Zig,
+        Language::Java,
+        Language::CSharp,
+        Language::Swift,
+        Language::Ruby,
+        Language::Bash,
+    ];
+
+    /// Structured document formats with a non-tree-sitter extractor.
+    pub const DOCUMENTS: &'static [Language] = &[
+        Language::Json,
+        Language::Yaml,
+        Language::Sql,
+        Language::Markdown,
+    ];
+
+    pub fn is_document(self) -> bool {
+        matches!(
+            self,
+            Language::Json | Language::Yaml | Language::Sql | Language::Markdown
+        )
+    }
+
     pub fn from_extension(path: &str) -> Option<Self> {
         let path = path.to_ascii_lowercase();
         if path.ends_with(".tsx") {
@@ -86,6 +124,14 @@ impl Language {
             Some(Language::Ruby)
         } else if path.ends_with(".sh") || path.ends_with(".bash") {
             Some(Language::Bash)
+        } else if path.ends_with(".json") || path.ends_with(".jsonc") {
+            Some(Language::Json)
+        } else if path.ends_with(".yaml") || path.ends_with(".yml") {
+            Some(Language::Yaml)
+        } else if path.ends_with(".sql") {
+            Some(Language::Sql)
+        } else if path.ends_with(".md") || path.ends_with(".markdown") {
+            Some(Language::Markdown)
         } else {
             None
         }
@@ -112,8 +158,12 @@ impl std::str::FromStr for Language {
             "swift" => Ok(Language::Swift),
             "ruby" | "rb" => Ok(Language::Ruby),
             "bash" | "sh" | "shell" => Ok(Language::Bash),
+            "json" => Ok(Language::Json),
+            "yaml" | "yml" => Ok(Language::Yaml),
+            "sql" => Ok(Language::Sql),
+            "markdown" | "md" => Ok(Language::Markdown),
             other => Err(format!(
-                "unsupported language `{other}` (expected typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby or bash)"
+                "unsupported language `{other}` (expected typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql or markdown)"
             )),
         }
     }
@@ -133,6 +183,7 @@ pub enum SymbolKind {
     Var,
     Module,
     Field,
+    Macro,
 }
 
 impl SymbolKind {
@@ -149,6 +200,7 @@ impl SymbolKind {
             SymbolKind::Var => "var",
             SymbolKind::Module => "module",
             SymbolKind::Field => "field",
+            SymbolKind::Macro => "macro",
         }
     }
 }
@@ -391,6 +443,9 @@ pub struct Symbol {
     pub identity_hash: Hash,
     pub shingles: Vec<u64>,
     pub is_public: bool,
+    /// Preprocessor branch path, e.g. `#ifdef FEATURE` or
+    /// `#ifdef FEATURE > #else`. `None` for unconditional declarations.
+    pub branch: Option<String>,
     pub parse_quality: ParseQuality,
 }
 
@@ -406,6 +461,29 @@ impl Symbol {
 
     pub fn loc(&self) -> usize {
         self.body_tokens.len()
+    }
+
+    /// Attach a preprocessor branch path and fold it into the identity hashes.
+    ///
+    /// Two definitions of the same name under different branches are distinct
+    /// declarations; the branch is part of the signature so a branch condition
+    /// change is reported as a modify rather than a remove + add.
+    pub fn set_branch(&mut self, branch: impl Into<String>) {
+        let branch = branch.into();
+        let label = format!(
+            "sig:{}:{}:branch={}",
+            self.kind.as_str(),
+            self.metadata.canonical(),
+            branch
+        );
+        self.signature_hash = crate::hash::hash_tokens(&label, &self.signature_tokens);
+        self.identity_hash = crate::hash::hash_identity(
+            self.kind.as_str(),
+            &self.name,
+            &self.signature_hash,
+            &self.body_hash,
+        );
+        self.branch = Some(branch);
     }
 }
 
@@ -425,6 +503,8 @@ pub struct FileUnit {
     /// Structural scopes that are not themselves declarations (or that declare
     /// a scope whose changes are reported as container changes).
     pub containers: Vec<Container>,
+    /// Import/include/module specifiers, normalized and deduplicated.
+    pub imports: Vec<String>,
     pub parse_quality: ParseQuality,
     pub warnings: Vec<String>,
 }
@@ -465,9 +545,15 @@ impl FileUnit {
             source_hash: crate::hash::hash_bytes(source.as_bytes()),
             symbols,
             containers,
+            imports: Vec::new(),
             parse_quality,
             warnings,
         }
+    }
+
+    pub fn with_imports(mut self, imports: Vec<String>) -> Self {
+        self.imports = imports;
+        self
     }
 }
 
@@ -516,6 +602,28 @@ mod tests {
         for (language, path) in extensions {
             assert_eq!(language.as_str().parse::<Language>().unwrap(), language);
             assert_eq!(Language::from_extension(path), Some(language), "{path}");
+        }
+    }
+
+    #[test]
+    fn document_languages_round_trip_and_are_not_in_code_all() {
+        let extensions = [
+            (Language::Json, "a.json"),
+            (Language::Yaml, "a.yaml"),
+            (Language::Yaml, "a.yml"),
+            (Language::Sql, "a.sql"),
+            (Language::Markdown, "a.md"),
+            (Language::Markdown, "a.markdown"),
+        ];
+        for (language, path) in extensions {
+            assert_eq!(language.as_str().parse::<Language>().unwrap(), language);
+            assert_eq!(Language::from_extension(path), Some(language), "{path}");
+            assert!(language.is_document());
+            assert!(!Language::ALL.contains(&language));
+            assert!(Language::DOCUMENTS.contains(&language));
+        }
+        for language in Language::ALL {
+            assert!(!language.is_document(), "{}", language.as_str());
         }
     }
 

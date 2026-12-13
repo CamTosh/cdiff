@@ -6,7 +6,9 @@ use std::str::FromStr;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sd_core::model::Language;
 use sd_core::schema::EngineInfo;
-use sd_core::schema::{DiffRequest, DiffResponse, Options, RequestSource, SCHEMA_VERSION};
+use sd_core::schema::{
+    Detail, DiffRequest, DiffResponse, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
+};
 use sd_engine::{Engine, EngineError, GitSpec};
 use sd_format::{render, Format};
 
@@ -18,16 +20,30 @@ Examples:
   cdiff main...HEAD                      diff the PR merge base against HEAD
   cdiff --base origin/main -- src/       diff a PR, restricted to src/
   cdiff --old a.ts --new b.ts            diff two files
+  cdiff --stat                           cheap manifest, no parsing
   cdiff --format toon                    compact output for an agent
   cdiff --format text                    human-readable output
-  cdiff --format json --pretty           pretty JSON";
+  cdiff --format json --pretty           pretty JSON
+  cdiff --impact off --no-snippets       smallest semantic response
+
+Exit codes:
+  0  success
+  1  --fail-on condition matched
+  2  invalid usage or request
+  3  git or file access error (including a file above --max-file-bytes)
+  4  internal error
+  5  unexpected output error
+
+Output is stdout-only, never interactive and never paged. Semantic output is
+bounded by --limit (default 100), --snippet-lines and --max-hunks; every
+truncation is reported in the response.";
 
 #[derive(Parser, Debug)]
 #[command(
     name = "cdiff",
     version,
     about = "Semantic code diff",
-    long_about = "Semantic code diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch.",
+    long_about = "Semantic diff for TypeScript/JavaScript/TSX, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby, Bash, JSON, YAML, Markdown and SQL.\n\nIt compares two revisions, or two files, and reports symbol-level changes (rename, move, modify, add, remove) instead of a line patch, with changed-line snippets and reference checks.",
     after_help = AFTER_HELP,
     args_conflicts_with_subcommands = true
 )]
@@ -67,7 +83,7 @@ struct DiffArgs {
     #[arg(long)]
     new: Option<PathBuf>,
 
-    /// Language: typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash.
+    /// Language: typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql, markdown.
     #[arg(long)]
     language: Option<String>,
 
@@ -110,6 +126,55 @@ struct DiffArgs {
     /// Only include changes to public symbols.
     #[arg(long)]
     public_only: bool,
+
+    /// Cheap manifest: file list and insertion/deletion counts, no parsing.
+    #[arg(long, alias = "manifest")]
+    stat: bool,
+
+    /// Response detail: manifest (same as --stat), summary (no snippets or
+    /// impact) or full.
+    #[arg(long, value_enum)]
+    detail: Option<DetailArg>,
+
+    /// Do not attach changed-line snippets.
+    #[arg(long)]
+    no_snippets: bool,
+
+    /// Maximum changed lines shown per side of one hunk (0 = unlimited).
+    #[arg(long, default_value_t = 4)]
+    snippet_lines: usize,
+
+    /// Maximum hunks attached to one change (0 = unlimited).
+    #[arg(long, default_value_t = 8)]
+    max_hunks: usize,
+
+    /// Maximum bytes per file side before the file is skipped and reported.
+    #[arg(long, default_value_t = 2 * 1024 * 1024)]
+    max_file_bytes: usize,
+
+    /// Reference check scope: repo (whole compared tree), changed, or off.
+    #[arg(long, value_enum, default_value_t = ImpactArg::Repo)]
+    impact: ImpactArg,
+
+    /// Maximum reference sites reported per change.
+    #[arg(long, default_value_t = 3)]
+    impact_sites: usize,
+
+    /// Zero-based offset into changes and container_changes.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+
+    /// Page size for changes and container_changes (0 = unlimited).
+    #[arg(long, default_value_t = 100)]
+    limit: usize,
+
+    /// Restrict the diff to a path and report the excluded file count.
+    #[arg(long, value_name = "PATH")]
+    scope: Vec<String>,
+
+    /// Exit 1 when the condition matches (after printing the response).
+    #[arg(long, value_enum)]
+    fail_on: Option<FailOn>,
 }
 
 #[derive(Args, Debug)]
@@ -132,6 +197,46 @@ enum OutputFormat {
     #[value(alias = "agent")]
     Toon,
     Text,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DetailArg {
+    Manifest,
+    Summary,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ImpactArg {
+    Off,
+    Changed,
+    Repo,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum FailOn {
+    Changes,
+    Breaking,
+}
+
+impl From<DetailArg> for Detail {
+    fn from(value: DetailArg) -> Self {
+        match value {
+            DetailArg::Manifest => Detail::Manifest,
+            DetailArg::Summary => Detail::Summary,
+            DetailArg::Full => Detail::Full,
+        }
+    }
+}
+
+impl From<ImpactArg> for ImpactMode {
+    fn from(value: ImpactArg) -> Self {
+        match value {
+            ImpactArg::Off => ImpactMode::Off,
+            ImpactArg::Changed => ImpactMode::Changed,
+            ImpactArg::Repo => ImpactMode::Repo,
+        }
+    }
 }
 
 impl From<OutputFormat> for Format {
@@ -163,6 +268,19 @@ impl CliError {
     fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    fn with_code(mut self, exit_code: i32) -> Self {
+        self.exit_code = exit_code;
+        self
+    }
+
+    fn file(message: impl Into<String>) -> Self {
+        Self::new(message).with_code(3)
+    }
+
+    fn output(message: impl Into<String>) -> Self {
+        Self::new(message).with_code(5)
     }
 
     fn from_engine(error: EngineError) -> Self {
@@ -199,11 +317,32 @@ fn run() -> Result<(), CliError> {
 
 fn run_diff(args: DiffArgs) -> Result<(), CliError> {
     let options = build_options(&args);
+    let fail_on = args.fail_on;
     let request = build_request(&args, options)?;
     let response = Engine::execute(request).map_err(CliError::from_engine)?;
-    let rendered = render(&response, args.format.into(), args.pretty)
-        .map_err(|error| CliError::new(format!("failed to render output: {error:#}")))?;
-    write_stdout(&rendered)
+    if matches!(fail_on, Some(FailOn::Breaking)) && response.detail == Detail::Manifest {
+        return Err(
+            CliError::new("--fail-on breaking cannot be used with a manifest response")
+                .with_hint("Drop --stat/--detail manifest so semantic analysis runs."),
+        );
+    }
+    let failed = match fail_on {
+        Some(FailOn::Changes) => {
+            response.stats.semantic_changes > 0
+                || response.stats.container_changes > 0
+                || response.stats.file_changes > 0
+        }
+        Some(FailOn::Breaking) => response.counts.breaking > 0,
+        None => false,
+    };
+    let rendered = render(&response, args.format.into(), args.pretty).map_err(|error| {
+        CliError::new(format!("failed to render output: {error:#}")).with_code(4)
+    })?;
+    write_stdout(&rendered)?;
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliError> {
@@ -217,6 +356,7 @@ fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliEr
             || args.to.is_some()
             || args.merge_base
             || !args.paths.is_empty()
+            || !args.scope.is_empty()
         {
             return Err(CliError::new(
                 "--old/--new cannot be combined with git options or path filters",
@@ -259,6 +399,8 @@ fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliEr
         .as_ref()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| ".".to_string());
+    let mut paths = args.paths.clone();
+    paths.extend(args.scope.iter().cloned());
 
     Ok(DiffRequest {
         source: RequestSource::Git {
@@ -269,7 +411,7 @@ fn build_request(args: &DiffArgs, options: Options) -> Result<DiffRequest, CliEr
             staged: args.staged,
             base: args.base.clone(),
             merge_base: args.merge_base,
-            paths: args.paths.clone(),
+            paths,
         },
         options,
     })
@@ -281,6 +423,19 @@ fn build_options(args: &DiffArgs) -> Options {
         options.min_confidence = min_confidence.clamp(0.0, 1.0);
     }
     options.public_only = args.public_only;
+    if args.stat {
+        options.detail = Detail::Manifest;
+    } else if let Some(detail) = args.detail {
+        options.detail = detail.into();
+    }
+    options.snippets = !args.no_snippets;
+    options.snippet_lines = args.snippet_lines;
+    options.max_hunks = args.max_hunks;
+    options.max_file_bytes = args.max_file_bytes;
+    options.impact = args.impact.into();
+    options.impact_sites = args.impact_sites;
+    options.offset = args.offset;
+    options.limit = args.limit;
     options
 }
 
@@ -292,7 +447,7 @@ fn resolve_language(
     if let Some(explicit) = explicit {
         return Language::from_str(explicit).map_err(|_| {
             CliError::new(format!("unsupported language `{explicit}`")).with_hint(
-                "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby or bash.",
+                "Use typescript, javascript, tsx, python, go, rust, php, c, cpp, zig, java, csharp, swift, ruby, bash, json, yaml, sql or markdown.",
             )
         });
     }
@@ -303,27 +458,27 @@ fn resolve_language(
     }
     Err(
         CliError::new("cannot infer the language from the file extension").with_hint(
-            "Pass --language typescript|javascript|tsx|python|go|rust|php|c|cpp|zig|java|csharp|swift|ruby|bash.",
+            "Pass --language typescript|javascript|tsx|python|go|rust|php|c|cpp|zig|java|csharp|swift|ruby|bash|json|yaml|sql|markdown.",
         ),
     )
 }
 
 fn read_text(path: &Path, max_bytes: usize) -> Result<String, CliError> {
     let metadata = fs::metadata(path).map_err(|error| {
-        CliError::new(format!("cannot read {}: {error}", path.display()))
+        CliError::file(format!("cannot read {}: {error}", path.display()))
             .with_hint("Check the path and that the file is readable UTF-8.")
     })?;
     if metadata.len() as usize > max_bytes {
-        return Err(CliError::new(format!(
+        return Err(CliError::file(format!(
             "{} is {} bytes, above the {} byte limit",
             path.display(),
             metadata.len(),
             max_bytes
         ))
-        .with_hint("Raise max_file_bytes or diff a smaller file."));
+        .with_hint("Raise --max-file-bytes or diff a smaller file."));
     }
     fs::read_to_string(path).map_err(|error| {
-        CliError::new(format!("cannot read {}: {error}", path.display()))
+        CliError::file(format!("cannot read {}: {error}", path.display()))
             .with_hint("Check the path and that the file is readable UTF-8.")
     })
 }
@@ -333,11 +488,11 @@ fn run_rpc(args: RpcArgs) -> Result<(), CliError> {
         let mut input = String::new();
         io::stdin()
             .read_to_string(&mut input)
-            .map_err(|error| CliError::new(format!("cannot read stdin: {error}")))?;
+            .map_err(|error| CliError::file(format!("cannot read stdin: {error}")))?;
         input
     } else {
         fs::read_to_string(&args.request)
-            .map_err(|error| CliError::new(format!("cannot read {}: {error}", args.request)))?
+            .map_err(|error| CliError::file(format!("cannot read {}: {error}", args.request)))?
     };
 
     let request: DiffRequest = match serde_json::from_str(&input) {
@@ -358,8 +513,9 @@ fn run_rpc(args: RpcArgs) -> Result<(), CliError> {
 
     match Engine::execute(request) {
         Ok(response) => {
-            let rendered = render(&response, Format::Json, false)
-                .map_err(|error| CliError::new(format!("failed to render JSON: {error:#}")))?;
+            let rendered = render(&response, Format::Json, false).map_err(|error| {
+                CliError::new(format!("failed to render JSON: {error:#}")).with_code(4)
+            })?;
             write_stdout(&rendered)
         }
         Err(error) => {
@@ -408,7 +564,7 @@ fn write_stdout(text: &str) -> Result<(), CliError> {
         .write_all(text.as_bytes())
         .and_then(|_| stdout.write_all(b"\n"))
         .and_then(|_| stdout.flush())
-        .map_err(|error| CliError::new(format!("cannot write to stdout: {error}")))
+        .map_err(|error| CliError::output(format!("cannot write to stdout: {error}")))
 }
 
 #[allow(dead_code)]

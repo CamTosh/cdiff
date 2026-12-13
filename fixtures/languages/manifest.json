@@ -595,5 +595,81 @@
         "name": "key"
       }
     ]
+  },
+  {
+    "language": "json",
+    "case": "service",
+    "old": "json/service/old.json",
+    "new": "json/service/new.json",
+    "expected": [
+      {
+        "type": "modify",
+        "name": "version"
+      },
+      {
+        "type": "modify",
+        "name": "cpu"
+      },
+      {
+        "type": "add",
+        "name": "replicas"
+      }
+    ]
+  },
+  {
+    "language": "yaml",
+    "case": "service",
+    "old": "yaml/service/old.yaml",
+    "new": "yaml/service/new.yaml",
+    "expected": [
+      {
+        "type": "modify",
+        "name": "replicas"
+      },
+      {
+        "type": "modify",
+        "name": "image"
+      },
+      {
+        "type": "modify",
+        "name": "cpu"
+      }
+    ]
+  },
+  {
+    "language": "markdown",
+    "case": "service",
+    "old": "markdown/service/old.md",
+    "new": "markdown/service/new.md",
+    "expected": [
+      {
+        "type": "modify",
+        "name": "Service"
+      },
+      {
+        "type": "modify",
+        "name": "Install"
+      },
+      {
+        "type": "modify",
+        "name": "Usage"
+      }
+    ]
+  },
+  {
+    "language": "sql",
+    "case": "service",
+    "old": "sql/service/old.sql",
+    "new": "sql/service/new.sql",
+    "expected": [
+      {
+        "type": "add",
+        "name": "created_at"
+      },
+      {
+        "type": "add",
+        "name": "idx_users_created"
+      }
+    ]
   }
 ]

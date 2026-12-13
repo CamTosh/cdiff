@@ -10,40 +10,57 @@ appear once in `files`; change rows refer to numeric file IDs.
 ## Example
 
 ```text
-v: "1.0"
+v: "1.2"
 lang: typescript
-summary: "2 changes, 1 file, 6 lines, 4ms"
+summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
-risk_reasons[1]: breaking_public_change
-counts: add=0 remove=0 rename=1 moved=0 modify=1 breaking=2
-files[1]{id,path}:
-  1,src/api.ts
+risk_reasons[2]: breaking_public_change,unparsed_changed_files
+counts: add=1 remove=0 rename=1 moved=0 modify=0 breaking=1 containers=0
+detail: full
+coverage: seen=3 parsed=2 skipped=1 degraded=0 excluded=0 manifest=false skipped_truncated=false
+files[3]{id,path}:
+  1,docs.txt
+  2,src/api.ts
+  3,src/app.ts
 changes[2]{n,type,kind,name,old_file,old_line,new_file,new_line,confidence,flags}:
-  1,rename,fn,getUser,1,12,1,12,99,B
-  2,modify,fn,login,1,31,1,31,95,B
+  1,rename,fn,getUser,2,1,2,1,97,B
+  2,add,const,extra,0,0,3,5,100,x
 renames[1]{n,from,to}:
   1,fetchUser,getUser
-signatures[1]{n,before,after}:
-  2,"login(email: string): Promise<Session>","login(email: string, remember: boolean): Promise<Session>"
+hunks[2]{n,old,new,removed,added,truncated}:
+  1,1-1,1-1,"-export function fetchUser(id: string) {","+export function getUser(id: string) {",false
+impact[1]{n,kind,status,refs,scope,sites,truncated}:
+  1,stale,found,1,"repo:HEAD","README.md:2",false
+skipped[1]{path,reason}:
+  docs.txt,unsupported_language
 ```
 
 ## Fields
 
 | Field | Meaning |
 |---|---|
-| `v` | TOON view version (`1.1`) |
+| `v` | TOON view version (`1.2`) |
 | `lang` | language name (`typescript`, `python`, `rust`, `cpp`, `csharp`, …) or `mixed` |
-| `summary` | semantic changes, container changes, files, changed lines, engine ms |
+| `summary` | semantic changes, container changes, file changes, parsed/total files, changed lines, engine ms, unparsed count |
 | `risk` | `low`, `medium` or `high` |
 | `risk_reasons` | evidence strings behind the risk level |
 | `counts` | add/remove/rename/moved/modify/breaking counts, plus `containers` |
 | `commit` | short SHA when the range contains exactly one commit |
+| `detail` | `manifest`, `summary` or `full` |
+| `coverage` | compact parsed/skipped/excluded/manifest counters; see JSON `coverage` |
+| `page` | only when paged: returned/total for changes, containers and files, offset, limit and next-page hint |
 | `files` | `id,path`; IDs are local to this response |
 | `changes` | one row per semantic change |
 | `container_changes` | only when a container changed; see below |
 | `renames` | only when a symbol name changed; `n` matches `changes.n` |
 | `signatures` | only when a signature changed; `n` matches `changes.n` |
-| `file_changes` | file-level add/remove/rename/move |
+| `file_changes` | file-level add/remove/rename/move/modify with `add`/`del` counts (manifest responses list every changed file) |
+| `hunks` | changed-line snippets; `n` matches `changes.n`, ranges are `start-end` |
+| `branches` | preprocessor branch changes; `n` matches `changes.n` |
+| `dependencies` | file-level import changes: `file`, `added`, `removed` joined by `\|` |
+| `impact` | reference-check result; `kind` is `stale` or `calls`, `status` is `found`, `none` or `unchecked`, `sites` is `file:line` joined by `\|` |
+| `skipped` | bounded unparsed-file list with machine-readable reasons |
+| `excluded` | bounded list of changed paths removed by `--scope` |
 | `warnings` | parse/skip warnings |
 
 ### `changes`
@@ -52,7 +69,7 @@ signatures[1]{n,before,after}:
 |---|---|
 | `n` | 1-based row number |
 | `type` | `rename`, `move`, `modify`, `add`, `remove` |
-| `kind` | `fn`, `meth`, `class`, `iface`, `type`, `struct`, `enum`, `const`, `var`, `mod`, `field` |
+| `kind` | `fn`, `meth`, `class`, `iface`, `type`, `struct`, `enum`, `const`, `var`, `mod`, `field`, `mac` |
 | `name` | symbol name |
 | `old_file` | file ID before, `0` if absent |
 | `old_line` | start line before, `0` if absent |
@@ -95,9 +112,10 @@ Flags are concatenated, e.g. `BP` means breaking + parse degraded.
 
 The full JSON contains engine metadata, evidence arrays, attributes, timings and
 nested locations. The TOON view keeps only the decision surface and uses
-tabular rows. On the repository fixtures, the JSON → TOON reduction is about
-61–64% in `cl100k_base` tokens; part of that comes from the compact projection, not
-only from TOON syntax.
+tabular rows. On the repository fixtures the compact projection has historically
+measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.2 fields
+(coverage, hunks, impact) add detail but stay bounded by `--limit`,
+`--snippet-lines` and `--impact-sites`.
 
 Use JSON for tools that need the full contract. Use TOON when an agent needs to
 know **what changed** and then decide which files to open.

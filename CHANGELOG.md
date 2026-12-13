@@ -1,5 +1,106 @@
 # Changelog
 
+## Unreleased — schema 1.2
+
+Agent-grade detail. All additions are additive; `schema_version` is `1.2`.
+
+### Changed-line detail
+
+- every semantic change carries `hunks`: old/new line ranges plus capped
+  `-`/`+` lines, clipped to the symbol's range. A 1,900-line function with three
+  edits is one change with three hunks; a hunk that crosses into a neighbouring
+  symbol is clipped rather than shown whole;
+- `hunks_truncated` and `hunks[].truncated` report caps (line count and the
+  200-character per-line cap) instead of silently shrinking output. `--snippet-lines` (default 4 per side) and `--max-hunks`
+  (default 8) control the bound; `--no-snippets` removes snippets entirely.
+
+### Impact checks
+
+- renames/removals now carry a `stale_references` impact and signature changes
+  a `call_sites` impact. `git grep` scans the compared tree (worktree, index or
+  revision) in one process; inline mode scans the supplied new source;
+- each impact reports `method: "text_scan"`, `scope`, exact `references`,
+  capped `sites`, `truncated` and a note stating that comments/strings/docs are
+  included. It never claims a type-checked reference graph;
+- `--impact off|changed|repo` (default `repo`) and `--impact-sites` bound the
+  work and the output.
+
+### Honest coverage
+
+- every response has `coverage` with `files_seen`, `files_parsed`,
+  `files_skipped`, `files_degraded`, a bounded `skipped[]` with reasons, the
+  applied `scope`, `excluded_files`, `manifest_only` and `impact_scan`;
+- a docs-only or unsupported-file-only change can no longer print “No semantic
+  changes”: the summary states parsed/skipped counts, and `risk.reasons` gains
+  `unparsed_changed_files` / `path_scope_excluded_files`;
+- `stats.files_changed` now equals every changed file; `stats.files_parsed`
+  and `stats.files_skipped` make the split explicit;
+- a pure file rename/removal is counted in `stats.file_changes` and the
+  summary, so it is not reported as "no changes";
+- worktree comparisons include untracked (non-ignored) files; `--staged` still
+  compares only the index.
+
+### Document formats
+
+- JSON and YAML object keys/values, Markdown sections and SQL
+  tables/columns/indexes/views/functions produce semantic changes, with file
+  extension detection and `--language` support;
+- JSONC comments and trailing commas are tolerated; trailing non-whitespace
+  content and nesting deeper than 128 levels are `parse_degraded` with a
+  whole-document change, not a crash or an empty result.
+
+### Agent plumbing and contracts
+
+- `--stat` / `detail=manifest` / MCP `diff_manifest`: a parse-free file manifest
+  with per-file insertion/deletion counts and `manifest_only: true`;
+- `--limit` / `--offset` pagination for `changes`, `container_changes` and
+  manifest `file_changes`, with per-collection `pagination` totals and a
+  next-page hint. Default page size is 100; `0` means unlimited;
+- `--scope <path>` reports the excluded changed-file count and a bounded
+  `coverage.excluded[]` path list; a rename that crosses the scope boundary is
+  flagged instead of being counted twice;
+- documented exit codes (`0`, `1` for `--fail-on changes|breaking`, `2`, `3`,
+  `4`, `5`); stdout-only, no pager, no prompts;
+- JSON schema `1.2` adds `detail`, `coverage`, `pagination`, `change.hunks`,
+  `change.impact`, document languages, `fileChange.modify` and manifest counts;
+  TOON view `1.2` adds `detail`, `coverage`, `page`, `hunks`, `impact` and
+  `skipped` tables;
+- HTTP query parameters and MCP tool arguments cover the new options; MCP adds
+  `diff_manifest`;
+- prebuilt-binary installer (`scripts/install.sh`), MCP config example and
+  `docs/agents.md` with an `AGENTS.md` snippet, recipes and trust rules.
+
+### Language coverage
+
+- **C/C++ macros**: `#define` object and function macros are extracted as
+  `symbol_kind: "macro"` with their parameter signature and body. Preprocessor
+  branches keep both definitions with a `branch` path on the location and a
+  `branch` before/after attribute when the condition changes;
+- **C/C++ typedefs**: multiple declarators in one `typedef`, function-pointer
+  typedefs, array/function types and complex declarators are extracted; function
+  pointer variables (`void (*fp)(int) = ...`) are declarations now;
+- **Swift macros**: `macro` declarations (5.9+) are extracted with their
+  attributes, generic parameters, parameter signature and external definition;
+- **Python aliases**: legacy `Alias = Original` / `Alias = list[int]`
+  assignments become type aliases; ALL_CAPS assignments stay constants;
+- **namespace moves**: a namespace/module/extension moved under a different
+  parent is paired by subtree similarity and reported as a container `move`
+  instead of remove + add;
+- **dependency changes**: `dependency_changes` now reports added/removed
+  import/include specifiers for TypeScript/JavaScript, Python, Go, Rust, C/C++,
+  Java, C#, Swift, PHP, Ruby, Bash and Zig, and text/TOON render them;
+- the real-PR corpus labels include the new macro and branch-aware declarations;
+  measured symbol precision 1.000 / recall 0.980 / F1 0.990.
+
+### Tests
+
+- changed-hunk/snippet-cap/pagination tests, impact-check tests, document
+  format tests, and an end-to-end throwaway-git-repository contract test covering
+  coverage, impact sites, manifest, scope accounting and paging;
+- C/C++ macro/typedef/branch, Swift macro, Python alias, namespace move and
+  import/dependency tests;
+- fixture corpus grows with JSON, YAML, Markdown and SQL pairs.
+
 ## 0.1.0 — 2026-12-13
 
 First public release.

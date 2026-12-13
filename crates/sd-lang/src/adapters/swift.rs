@@ -12,7 +12,9 @@ use crate::clike::{
     self, base_type_name, child_by_kind, named_children, split_qualified, ClikeSpec, Extra, Parent,
     Walker,
 };
-use crate::common::{collect_tokens, field_text, generic_params, node_text, range, TokenOptions};
+use crate::common::{
+    collect_tokens, field_text, generic_params, node_text, range, SymbolParts, TokenOptions,
+};
 use crate::{Capabilities, LanguageAdapter, Support};
 
 pub(crate) struct SwiftAdapter;
@@ -58,6 +60,7 @@ impl ClikeSpec for SwiftSpec {
             },
             "protocol_declaration" => Some(SymbolKind::Interface),
             "typealias_declaration" => Some(SymbolKind::TypeAlias),
+            "macro_declaration" => Some(SymbolKind::Macro),
             "function_declaration" => Some(if parent_is_type {
                 SymbolKind::Method
             } else {
@@ -97,6 +100,10 @@ impl ClikeSpec for SwiftSpec {
             extension(walker, node, container);
             return true;
         }
+        if node.kind() == "macro_declaration" {
+            extract_macro(walker, node, _parent, container, _extra);
+            return true;
+        }
         false
     }
 
@@ -107,6 +114,10 @@ impl ClikeSpec for SwiftSpec {
             "typealias_declaration" => {
                 field_text(node, "name", source).map(|name| (name.to_string(), None))
             }
+            "macro_declaration" => named_children(node)
+                .into_iter()
+                .find(|child| child.kind() == "simple_identifier")
+                .map(|name| (node_text(name, source), None)),
             _ => field_text(node, "name", source).map(split_qualified),
         }
     }
@@ -138,6 +149,66 @@ impl ClikeSpec for SwiftSpec {
     fn collects_params(&self) -> bool {
         false
     }
+}
+
+/// `@attached`/`@freestanding macro Name(...) = #externalMacro(...)`: a macro
+/// declaration. The external definition is the body; the header (attributes,
+/// parameters and return type) is the signature.
+fn extract_macro(
+    walker: &mut Walker<'_, SwiftSpec>,
+    node: Node<'_>,
+    parent: Option<&Parent>,
+    container: Option<&Container>,
+    extra: Extra,
+) {
+    let source = walker.source();
+    let Some(name_node) = named_children(node)
+        .into_iter()
+        .find(|child| child.kind() == "simple_identifier")
+    else {
+        return;
+    };
+    let name = node_text(name_node, source);
+    if name.is_empty() {
+        return;
+    }
+    let definition = node.child_by_field_name("definition");
+    let mut signature_tokens = walker.header_tokens(node, definition);
+    signature_tokens.retain(|token| token.text.as_ref() != name);
+    let signature_text = match definition {
+        Some(definition) => source[node.start_byte()..definition.start_byte()]
+            .trim()
+            .trim_end_matches('=')
+            .trim()
+            .to_string(),
+        None => node_text(node, source),
+    };
+    let body_tokens = definition
+        .map(|definition| collect_tokens(definition, source, &TokenOptions::NONE))
+        .unwrap_or_default();
+    let parent_name = parent.map(|parent| parent.name.clone());
+    let mut decorators = extra.decorators;
+    decorators.extend(walker.attributes(node));
+    let mut generics = extra.generics;
+    generics.extend(walker.generics(node));
+    let is_public = signature_text.contains("public ") || signature_text.contains("open ");
+    walker.push_symbol(SymbolParts {
+        kind: SymbolKind::Macro,
+        name: name.clone(),
+        qualified_name: crate::clike::qualify(parent_name.as_deref(), &name),
+        parent: parent_name,
+        file: walker.file().to_string(),
+        range: range(node),
+        signature_text,
+        signature_tokens,
+        body_tokens,
+        is_public,
+        metadata: sd_core::model::SymbolMetadata {
+            decorators,
+            generics,
+        },
+        container: container.map(|container| container.id.clone()),
+    });
 }
 
 /// `extension Target { ... }`: an `Extension` container; its members are
@@ -203,8 +274,8 @@ const CAPABILITIES: Capabilities = Capabilities {
     // reported as a field.
     constants: Support::Partial,
     modules: Support::NotApplicable,
-    // Swift 5.9 macros are not extracted.
-    macros: Support::None,
+    // Swift 5.9 macro declarations are extracted.
+    macros: Support::Full,
     decorators: Support::Full,
     generics: Support::Full,
     containers: Support::Full,

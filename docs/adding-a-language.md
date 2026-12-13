@@ -8,7 +8,7 @@ orchestration in `sd-engine`, and frontends only translate their transport.
 
 ## 0. Decide: dedicated adapter or shared C-like adapter?
 
-Every language is a `LanguageAdapter` in `crates/sd-lang/src/adapters/`. The
+Every code language is a `LanguageAdapter` in `crates/sd-lang/src/adapters/`. The
 registry in `crates/sd-lang/src/adapters/mod.rs` maps each `Language::ALL`
 variant to exactly one adapter.
 
@@ -322,7 +322,7 @@ change is missing, fix the extractor; do not weaken the expectation.
 Update the deliberate counts in:
 
 - [`crates/sd-lang/tests/fixtures.rs`](../crates/sd-lang/tests/fixtures.rs)
-  (`42` cases, `15` languages);
+  (`46` cases, `19` languages; the extra four are the document formats);
 - [`fixtures/languages/README.md`](../fixtures/languages/README.md).
 
 ## 10. Add matrix cases

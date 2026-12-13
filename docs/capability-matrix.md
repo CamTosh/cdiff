@@ -14,7 +14,8 @@ Legend:
 
 The machine-readable counterpart is `LanguageAdapter::capabilities()` in
 `sd-lang` (`Full` / `Partial` / `None` / `NotApplicable`), which is kept honest
-by `crates/sd-lang/tests/adapters.rs`.
+by `crates/sd-lang/tests/adapters.rs`. This matrix covers code languages;
+the four document formats are described in the last section.
 
 ## Baseline
 
@@ -42,16 +43,16 @@ by `crates/sd-lang/tests/adapters.rs`.
 | TypeScript | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | ✅ |
 | JavaScript | ✅ | ✅ | ✅ | n/a | n/a | n/a | ✅ | ✅ | ◐ | n/a | n/a | ✅ | n/a |
 | TSX | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | ✅ |
-| Python | ✅ | ✅ | ✅ | n/a | n/a | ◐ | ✅ | ✅ | ◐ | n/a | n/a | ✅ | ◐ |
+| Python | ✅ | ✅ | ✅ | n/a | n/a | ✅ | ✅ | ✅ | ◐ | n/a | n/a | ✅ | ◐ |
 | Go | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | n/a | ✅ | ✅ | ✅ | n/a | n/a | ✅ |
 | Rust | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | — | ✅ | ✅ |
 | PHP | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | n/a |
-| C | ✅ | n/a | ✅ | n/a | ✅ | ◐ | n/a | ✅ | ◐ | n/a | — | ✅ | n/a |
-| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | — | ✅ | ✅ |
+| C | ✅ | n/a | ✅ | n/a | ✅ | ✅ | n/a | ✅ | ◐ | n/a | ✅ | ✅ | n/a |
+| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ✅ | ✅ |
 | Zig | ✅ | ✅ | ✅ | n/a | ✅ | — | n/a | ✅ | ✅ | n/a | n/a | n/a | n/a |
 | Java | ✅* | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ |
 | C# | ✅* | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | ✅ |
-| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | — | ✅ | ✅ |
+| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | ✅ | ✅ | ✅ |
 | Ruby | ✅ | ✅ | ✅ | n/a | n/a | n/a | ✅ | ◐ | ✅ | ✅ | n/a | n/a | n/a |
 | Bash | ✅ | n/a | n/a | n/a | n/a | n/a | n/a | n/a | ✅ | n/a | n/a | n/a | n/a |
 
@@ -66,10 +67,11 @@ Notes on partial cells (`◐`):
   `const`/`static final` fields (there are no module-level constants in those
   languages); C/C++ skip `extern` declarations without an initializer; Swift
   classifies class-level properties as fields rather than constants.
-- **type aliases**: Python PEP 695 `type` statements and simple C/C++ `typedef`
-  aliases are extracted; complex function-pointer typedefs and legacy
-  assignment-style Python aliases are not; C# `delegate` declarations are
-  reported as type aliases, `using` aliases are not.
+- **type aliases**: Python PEP 695 `type` statements and legacy assignment
+  aliases (`Alias = Original`, `Alias = list[int]`) are extracted; C/C++
+  single and multiple `typedef` declarators, function pointers and complex
+  declarators are extracted; C# `delegate` declarations are reported as type
+  aliases, `using` aliases are not.
 - **fields**: Ruby `attr_*` accessors are extracted as fields; other dynamically
   defined accessors are not.
 - **generics**: Python/PEP 695 `type_parameters` are structured metadata, but
@@ -91,11 +93,11 @@ explained by a container move are collapsed.
 | Language | Containers | What is extracted |
 |---|---|---|
 | Rust | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | — | ✅ | ✅ |
-| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | — | ✅ | ✅ |
+| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ✅ | ✅ |
 | C# | ✅* | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | ✅ |
 | PHP | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | n/a |
 | TypeScript / TSX | ✅ | `namespace` / `module` declarations, nested |
-| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | — | ✅ | ✅ |
+| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | ✅ | ✅ | ✅ |
 | Ruby | ✅ | ✅ | ✅ | n/a | n/a | n/a | ✅ | ◐ | ✅ | ✅ | n/a | n/a | n/a |
 | Java | ✅* | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ |
 | Go, C, Python, JavaScript, Zig, Bash | n/a | no container declaration syntax in the semantic model |
@@ -139,35 +141,36 @@ first-class `SymbolMetadata`:
 |---|---|---|
 | TypeScript / TSX | class, method, field, property decorators; class decorator placement around `export` | functions, arrow functions, methods, classes, interfaces, type aliases |
 | JavaScript | ✅ | ✅ | ✅ | n/a | n/a | n/a | ✅ | ✅ | ◐ | n/a | n/a | ✅ | n/a |
-| Python | ✅ | ✅ | ✅ | n/a | n/a | ◐ | ✅ | ✅ | ◐ | n/a | n/a | ✅ | ◐ |
+| Python | ✅ | ✅ | ✅ | n/a | n/a | ✅ | ✅ | ✅ | ◐ | n/a | n/a | ✅ | ◐ |
 | Go | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | n/a | ✅ | ✅ | ✅ | n/a | n/a | ✅ |
 | Rust | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | — | ✅ | ✅ |
 | Java | ✅* | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ |
 | C# | ✅* | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | ✅ |
-| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | — | ✅ | ✅ |
+| Swift | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | n/a | ✅ | ✅ | ✅ |
 | PHP | ✅ | ✅ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ◐ | ✅ | n/a | ✅ | n/a |
 | Ruby, Bash, Zig | n/a | n/a for Ruby/Bash; Zig has comptime parameters, not generic declarations |
-| C | ✅ | n/a | ✅ | n/a | ✅ | ◐ | n/a | ✅ | ◐ | n/a | — | ✅ | n/a |
-| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ◐ | ✅ | ✅ | ◐ | ✅ | — | ✅ | ✅ |
+| C | ✅ | n/a | ✅ | n/a | ✅ | ✅ | n/a | ✅ | ◐ | n/a | ✅ | ✅ | n/a |
+| C++ | ✅ | ✅ | ✅ | n/a | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ✅ | ✅ |
 
 ## Known gaps
 
 Honest, current limitations:
 
-- **Macros** are not expanded or extracted: C/C++ `#define`/function macros and
-  Rust `macro_rules!`/macro invocations are skipped. They remain in the
-  `—` column.
-- **C/C++ preprocessor conditionals**: both branches of `#if`/`#else` are
-  parsed; exact duplicate declarations produced by mutually exclusive branches
-  are deduplicated (and a namespace/type declared identically in both branches
-  is one logical container). If the same name is declared *differently* in two
-  branches, the first declaration wins.
-- **C/C++ type aliases**: simple `typedef`/`using` aliases are extracted;
-  function-pointer typedefs and other complex declarator forms are partial.
-- **Python type aliases**: PEP 695 `type X[T] = ...` is extracted; legacy
-  assignment aliases are reported as values. Python `@property` accessors are
-  extracted as methods and class-body assignments as fields. Python has no
-  namespace declaration syntax, so the modules/namespaces column is `n/a`.
+- **Macros**: C/C++ `#define` object/function macros and Swift 5.9
+  `macro` declarations are extracted as `macro` symbols with their parameter
+  signature and body. Rust `macro_rules!`/macro invocations remain unextracted
+  (the `—` column). Macros are not expanded.
+- **C/C++ preprocessor conditionals**: branches are extracted with their
+  condition path (`#ifdef FEATURE`, `#ifdef FEATURE > #else`). Same-name
+  definitions in different branches are distinct declarations and are matched
+  by branch; a condition change is a `modify` with
+  `attributes.branch` before/after. Type/namespace containers are deduplicated
+  across identical branches.
+- **Python aliases**: PEP 695 `type X[T] = ...` and legacy
+  `Alias = Original`/`Alias = list[int]` assignments are type aliases; ALL_CAPS
+  assignments remain constants. Python `@property` accessors are extracted as
+  methods and class-body assignments as fields. Python has no namespace
+  declaration syntax, so the modules/namespaces column is `n/a`.
 - **Ruby interfaces**: modules used as mixins are modules, not interfaces.
 - **Java/C# constants** are `static final` / `const` fields and are reported as
   `const` symbols; there is no module-level constant declaration in those
@@ -176,9 +179,6 @@ Honest, current limitations:
   constants are.
 - **Zig** has no namespace declaration syntax (files are modules); enums are
   extracted as enum symbols and their members are not separate constants.
-- **Namespace move-to-new-parent without rename** is remove + add, not a
-  single move (the container matcher pairs by scope path, not by subtree
-  similarity).
 - **Decorator coverage is grammar-deep, not framework-deep**: an attribute the
   tree-sitter grammar does not expose cannot be extracted; Swift property
   wrappers and C/C++ attribute spellings are covered to the extent the grammar
@@ -187,7 +187,6 @@ Honest, current limitations:
   marks the file degraded).
 - **Go struct tags** are field metadata, not declaration decorators; Go has no
   declaration decorator syntax.
-- **Swift macros** (5.9+) are not extracted (the macros column is `—`).
 - Parse-degraded files cap confidence at medium and add a `parse_degraded`
   warning; the real-PR corpus includes one such C++20 header where a
   declaration is not recovered.
@@ -209,12 +208,12 @@ Current coverage:
 
 - workspace test suite: `cargo test --workspace` (169 tests at this revision);
 - 8-test × 15-language matrix (120 language-mode cases);
-- 42-case real fixture corpus across 15 languages, including field pairs and a
+- 46-case real fixture corpus across 15 code languages and 4 document formats, including field pairs and a
   formatting-only no-op pair per language;
 - per-language extraction suites: 34 C-like, 16 TS/JS/TSX, 11 Python and 7 Go
   focused tests covering constants/globals, modules/namespaces, containers,
   origin, metadata and their change attributes;
-- registry/capability-contract tests (`tests/adapters.rs`) so every language
+- registry/capability-contract tests (`tests/adapters.rs`) so every code language
   has exactly one adapter and the adapter capability table cannot silently
   drift from the documented matrix;
 - container characterization tests (origin, signature, nested namespace,
@@ -250,3 +249,35 @@ a heuristic matching score, not a calibrated probability.
 The full checklist is in [adding-a-language.md](adding-a-language.md). The
 matrix and the adapter `capabilities()` table must be updated for the new
 language, with honest ✅/◐/—/n/a entries.
+
+## Non-code formats
+
+These formats are extracted by `sd-lang/src/documents/`, not by a tree-sitter
+grammar. They are deliberately conservative: the unit they extract is stable
+enough to identify add/remove/rename/modify, and anything unrecognized is still
+covered by a whole-document symbol.
+
+| Format | Extensions | Extracted units | Known limits |
+|---|---|---|---|
+| JSON / JSONC | `.json` `.jsonc` | object keys with full key paths; scalar/array values; array-of-object items at the top level; comments and trailing commas are tolerated; nesting is capped at 128 levels | no per-array-element diff inside a nested array (the containing key is one unit); duplicate keys collapse; trailing non-whitespace content is `parse_degraded` |
+| YAML | `.yaml` `.yml` | mapping keys with full key paths; scalar values; block scalars; sequences (the containing key is one unit) | anchors/aliases are text; a mapping that contains only child keys is represented by those children |
+| Markdown | `.md` `.markdown` | ATX/setext sections by heading, preamble, section body text | code blocks are not parsed individually; links/emphasis are text |
+| SQL | `.sql` | tables, columns, indexes, views, functions, types/enums, `ALTER TABLE` actions, generic DDL statements | dialect-specific procedural bodies are treated as statements; schema context is not resolved |
+
+Malformed JSON is reported as `parse_degraded`, produces a whole-document
+change, and counts in `coverage.files_degraded` rather than disappearing. The
+document formats are not part of `LanguageAdapter::capabilities()` or
+`Language::ALL`; they are listed in `Language::DOCUMENTS`.
+
+The `impact` reference check applies to code changes (`stale_references` for
+renames/removals, `call_sites` for signature changes). It is a textual
+`git grep` scan over the compared tree, not an indexed reference graph.
+
+## Dependencies and imports
+
+`dependency_changes` is file-level import evidence: `added` and `removed`
+specifiers for TypeScript/JavaScript, Python, Go, Rust, C/C++, Java, C#, Swift,
+PHP, Ruby, Bash and Zig. It is line-oriented and conservative: it records the
+specifier (`react`, `./api`, `std.collections`, `stdio.h`) rather than resolving
+it to a package or symbol. Path-only churn inside a moved file still appears as
+an added/removed specifier pair.

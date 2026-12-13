@@ -15,6 +15,12 @@ pub struct GitFilePair {
     pub new_source: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GitDiff {
     pub pairs: Vec<GitFilePair>,
@@ -176,7 +182,32 @@ impl GitRepo {
             });
         }
 
-        if has_entries {
+        if worktree {
+            for path in self.untracked_files(paths)? {
+                let source = read_worktree(&self.path, &path)?;
+                if source.is_none() {
+                    diff.warnings
+                        .push(format!("untracked file {path} is not readable UTF-8"));
+                }
+                diff.file_changes.push(FileChange {
+                    kind: FileChangeType::Add,
+                    old_path: None,
+                    new_path: Some(path.clone()),
+                    confidence: 1.0,
+                    attributes: BTreeMap::new(),
+                    insertions: None,
+                    deletions: None,
+                });
+                diff.pairs.push(GitFilePair {
+                    old_path: None,
+                    new_path: Some(path),
+                    old_source: None,
+                    new_source: source,
+                });
+            }
+        }
+
+        if has_entries || !diff.pairs.is_empty() {
             diff.commit = match log_child {
                 Some(child) => parse_commit_log(child)?,
                 None => None,
@@ -184,6 +215,28 @@ impl GitRepo {
         }
 
         Ok(diff)
+    }
+
+    /// Tracked files that are untracked in the worktree, honor
+    /// `.gitignore` and the same pathspecs as `git diff -- <path>`.
+    fn untracked_files(&self, paths: &[String]) -> Result<Vec<String>> {
+        let mut args = vec![
+            "ls-files".to_string(),
+            "-z".to_string(),
+            "--others".to_string(),
+            "--exclude-standard".to_string(),
+        ];
+        if !paths.is_empty() {
+            args.push("--".to_string());
+            args.extend(paths.iter().cloned());
+        }
+        let output = self.git_owned(&args)?;
+        Ok(output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|token| !token.is_empty())
+            .map(|token| String::from_utf8_lossy(token).to_string())
+            .collect())
     }
 
     fn merge_base(&self, from: &str, to: &str) -> Result<String> {
@@ -259,6 +312,8 @@ impl GitEntry {
             new_path,
             confidence: 1.0,
             attributes: BTreeMap::new(),
+            insertions: None,
+            deletions: None,
         })
     }
 }
@@ -427,4 +482,540 @@ impl Drop for CatFile {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Manifest (`--stat`), scope accounting and reference scanning.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct ManifestEntry {
+    pub status: char,
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+    pub insertions: usize,
+    pub deletions: usize,
+}
+
+impl ManifestEntry {
+    pub fn file_change(&self) -> Option<FileChange> {
+        let (kind, old_path, new_path) = match self.status {
+            'A' => (FileChangeType::Add, None, self.new_path.clone()),
+            'D' => (FileChangeType::Remove, self.old_path.clone(), None),
+            'R' => (
+                if same_parent(self.old_path.as_deref(), self.new_path.as_deref()) {
+                    FileChangeType::Rename
+                } else {
+                    FileChangeType::Move
+                },
+                self.old_path.clone(),
+                self.new_path.clone(),
+            ),
+            'C' => (FileChangeType::Add, None, self.new_path.clone()),
+            'M' | 'T' => (FileChangeType::Modify, None, self.new_path.clone()),
+            _ => return None,
+        };
+        Some(FileChange {
+            kind,
+            old_path,
+            new_path,
+            confidence: 1.0,
+            attributes: BTreeMap::new(),
+            insertions: Some(self.insertions),
+            deletions: Some(self.deletions),
+        })
+    }
+
+    pub fn display_path(&self) -> &str {
+        self.new_path
+            .as_deref()
+            .or(self.old_path.as_deref())
+            .unwrap_or("")
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GitManifest {
+    /// Entries after path filters.
+    pub entries: Vec<ManifestEntry>,
+    /// Changed files in the whole range, before path filters.
+    pub total_changed: usize,
+    /// Changed files removed by the path filter.
+    pub excluded_files: usize,
+    /// Paths removed by the path filter.
+    pub excluded_paths: Vec<String>,
+    pub insertions: usize,
+    pub deletions: usize,
+    pub commit: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum GrepSide {
+    Worktree,
+    Index,
+    Revision(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GrepResult {
+    pub hits: Vec<GrepHit>,
+    pub files_scanned: usize,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct GrepHit {
+    pub file: String,
+    pub line: u32,
+    pub text: String,
+}
+
+const MAX_GREP_HITS: usize = 100_000;
+
+impl GitRepo {
+    /// Cheap manifest: file list and insertion/deletion counts, no blobs.
+    pub fn manifest(
+        &self,
+        from: &str,
+        to: &str,
+        merge_base: bool,
+        paths: &[String],
+    ) -> Result<GitManifest> {
+        let (base_args, commit_range) = self.diff_base_args(from, to, merge_base)?;
+
+        let worktree = to.eq_ignore_ascii_case("WORKTREE");
+        let mut all_entries = self.manifest_entries(&base_args, &[])?;
+        let mut scoped_entries = if paths.is_empty() {
+            all_entries.clone()
+        } else {
+            self.manifest_entries(&base_args, paths)?
+        };
+        if worktree {
+            all_entries.extend(self.manifest_untracked(&[])?);
+            scoped_entries.extend(self.manifest_untracked(paths)?);
+        }
+        let total_changed = all_entries.len();
+        let scoped_sides: std::collections::BTreeSet<&str> = scoped_entries
+            .iter()
+            .flat_map(|entry| [entry.old_path.as_deref(), entry.new_path.as_deref()])
+            .flatten()
+            .collect();
+        let mut excluded_paths: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
+        for entry in &all_entries {
+            let old_in = entry
+                .old_path
+                .as_deref()
+                .map(|path| scoped_sides.contains(path))
+                .unwrap_or(false);
+            let new_in = entry
+                .new_path
+                .as_deref()
+                .map(|path| scoped_sides.contains(path))
+                .unwrap_or(false);
+            if entry.old_path.is_some() && entry.new_path.is_some() && old_in != new_in {
+                warnings.push(format!(
+                    "path scope split a rename or move; only one side was analyzed: {}",
+                    entry.display_path()
+                ));
+            }
+            let included = entry
+                .old_path
+                .as_deref()
+                .map(|path| scoped_sides.contains(path))
+                .unwrap_or(false)
+                || entry
+                    .new_path
+                    .as_deref()
+                    .map(|path| scoped_sides.contains(path))
+                    .unwrap_or(false);
+            if !included {
+                excluded_paths.push(entry.display_path().to_string());
+            }
+        }
+        excluded_paths.sort();
+        excluded_paths.dedup();
+        let excluded_files = excluded_paths.len();
+        let insertions = scoped_entries.iter().map(|entry| entry.insertions).sum();
+        let deletions = scoped_entries.iter().map(|entry| entry.deletions).sum();
+        let commit = match commit_range {
+            Some(range) => {
+                let child = self.spawn_git(&["log", "--format=%H", "--max-count=2", &range])?;
+                parse_commit_log(child)?
+            }
+            None => None,
+        };
+        Ok(GitManifest {
+            entries: scoped_entries,
+            total_changed,
+            excluded_files,
+            excluded_paths,
+            insertions,
+            deletions,
+            commit,
+            warnings,
+        })
+    }
+
+    /// Changed file entries for the whole range, ignoring path filters.
+    ///
+    /// Renames keep both sides, so a path scope can tell that a rename crossing
+    /// the scope boundary is one changed file, not an excluded second file.
+    pub fn changed_file_entries(
+        &self,
+        from: &str,
+        to: &str,
+        merge_base: bool,
+    ) -> Result<Vec<ChangedFile>> {
+        let (mut args, _) = self.diff_base_args(from, to, merge_base)?;
+        args.extend([
+            "--name-status".to_string(),
+            "-z".to_string(),
+            "-M".to_string(),
+        ]);
+        let output = self.git_owned(&args)?;
+        let mut entries: Vec<ChangedFile> = parse_name_status(&output.stdout)?
+            .into_iter()
+            .map(|entry| ChangedFile {
+                old_path: entry.old_path,
+                new_path: entry.new_path,
+            })
+            .collect();
+        if to.eq_ignore_ascii_case("WORKTREE") {
+            entries.extend(
+                self.untracked_files(&[])?
+                    .into_iter()
+                    .map(|path| ChangedFile {
+                        old_path: None,
+                        new_path: Some(path),
+                    }),
+            );
+        }
+        entries.sort_by(|a, b| {
+            a.new_path
+                .cmp(&b.new_path)
+                .then_with(|| a.old_path.cmp(&b.old_path))
+        });
+        entries.dedup_by(|a, b| a.old_path == b.old_path && a.new_path == b.new_path);
+        Ok(entries)
+    }
+
+    /// Search the compared tree with one `git grep` process.
+    ///
+    /// The search is textual: it includes comments, strings and docs. Callers
+    /// must report `method: "text_scan"`.
+    pub fn grep(&self, patterns: &[String], side: &GrepSide) -> Result<GrepResult> {
+        if patterns.is_empty() {
+            return Ok(GrepResult::default());
+        }
+        let files_scanned = self.count_files(side)?;
+        let rev_prefix = match side {
+            GrepSide::Revision(rev) => Some(format!("{rev}:")),
+            _ => None,
+        };
+        let mut hits = Vec::new();
+        let mut truncated = false;
+        // Keep the command line bounded; each batch is one process.
+        for batch in patterns.chunks(64) {
+            let mut args: Vec<String> = vec![
+                "grep".to_string(),
+                "-n".to_string(),
+                "-I".to_string(),
+                "-F".to_string(),
+                "--no-color".to_string(),
+            ];
+            if matches!(side, GrepSide::Index) {
+                args.push("--cached".to_string());
+            } else if matches!(side, GrepSide::Worktree) {
+                args.push("--untracked".to_string());
+                args.push("--exclude-standard".to_string());
+            }
+            for pattern in batch {
+                args.push("-e".to_string());
+                args.push(pattern.clone());
+            }
+            if let GrepSide::Revision(rev) = side {
+                args.push(rev.clone());
+            }
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .args(&args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+            // 1 means "no matches", 128 means a real error (bad revision,
+            // missing repository, ...).
+            if !output.status.success() && output.status.code() != Some(1) {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let first_line = stderr
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("unknown git grep error");
+                bail!("{first_line}");
+            }
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                // `git grep <tree-ish>` prefixes every record with `<rev>:`.
+                let line = match &rev_prefix {
+                    Some(prefix) => line.strip_prefix(prefix.as_str()).unwrap_or(line),
+                    None => line,
+                };
+                let mut parts = line.splitn(3, ':');
+                let (Some(file), Some(number), Some(text)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                let Ok(line_number) = number.parse::<u32>() else {
+                    continue;
+                };
+                if hits.len() >= MAX_GREP_HITS {
+                    truncated = true;
+                    break;
+                }
+                hits.push(GrepHit {
+                    file: file.to_string(),
+                    line: line_number,
+                    text: text.to_string(),
+                });
+            }
+        }
+        Ok(GrepResult {
+            hits,
+            files_scanned,
+            truncated,
+        })
+    }
+
+    fn count_files(&self, side: &GrepSide) -> Result<usize> {
+        let args: Vec<String> = match side {
+            GrepSide::Worktree | GrepSide::Index => {
+                let mut args = vec!["ls-files".to_string(), "-z".to_string()];
+                if matches!(side, GrepSide::Index) {
+                    args.push("--cached".to_string());
+                }
+                args
+            }
+            GrepSide::Revision(rev) => vec![
+                "ls-tree".to_string(),
+                "-r".to_string(),
+                "-z".to_string(),
+                "--name-only".to_string(),
+                rev.clone(),
+            ],
+        };
+        let output = self.git_owned(&args)?;
+        let mut count = count_nul_tokens(&output.stdout);
+        if matches!(side, GrepSide::Worktree) {
+            count += self.untracked_files(&[])?.len();
+        }
+        Ok(count)
+    }
+
+    fn manifest_untracked(&self, paths: &[String]) -> Result<Vec<ManifestEntry>> {
+        let mut out = Vec::new();
+        for path in self.untracked_files(paths)? {
+            let full = self.path.join(&path);
+            let insertions = match fs::metadata(&full) {
+                Ok(metadata) if metadata.len() <= 2 * 1024 * 1024 => {
+                    read_worktree(&self.path, &path)?
+                        .map(|source| source.lines().count())
+                        .unwrap_or(0)
+                }
+                _ => 0,
+            };
+            out.push(ManifestEntry {
+                status: 'A',
+                old_path: None,
+                new_path: Some(path),
+                insertions,
+                deletions: 0,
+            });
+        }
+        Ok(out)
+    }
+
+    fn manifest_entries(
+        &self,
+        base_args: &[String],
+        paths: &[String],
+    ) -> Result<Vec<ManifestEntry>> {
+        let mut name_args = base_args.to_vec();
+        name_args.extend([
+            "--name-status".to_string(),
+            "-z".to_string(),
+            "-M".to_string(),
+        ]);
+        if !paths.is_empty() {
+            name_args.push("--".to_string());
+            name_args.extend(paths.iter().cloned());
+        }
+        let name_output = self.git_owned(&name_args)?;
+
+        let mut num_args = base_args.to_vec();
+        num_args.extend(["--numstat".to_string(), "-z".to_string(), "-M".to_string()]);
+        if !paths.is_empty() {
+            num_args.push("--".to_string());
+            num_args.extend(paths.iter().cloned());
+        }
+        let num_output = self.git_owned(&num_args)?;
+
+        let name_entries = parse_name_status(&name_output.stdout)?;
+        let counts = parse_numstat(&num_output.stdout);
+        let mut out = Vec::with_capacity(name_entries.len());
+        for (idx, entry) in name_entries.into_iter().enumerate() {
+            let (insertions, deletions) = counts.get(idx).copied().unwrap_or((0, 0));
+            out.push(ManifestEntry {
+                status: entry.status,
+                old_path: entry.old_path,
+                new_path: entry.new_path,
+                insertions,
+                deletions,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Shared range construction for manifest/name-only calls.
+    fn diff_base_args(
+        &self,
+        from: &str,
+        to: &str,
+        merge_base: bool,
+    ) -> Result<(Vec<String>, Option<String>)> {
+        let worktree = to.eq_ignore_ascii_case("WORKTREE");
+        let index = to.eq_ignore_ascii_case("INDEX");
+        let mut args: Vec<String> = vec!["diff".to_string()];
+        let commit_range;
+        if index {
+            args.push("--cached".to_string());
+            if merge_base {
+                args.push(self.merge_base(from, "HEAD")?);
+            } else {
+                args.push(from.to_string());
+            }
+            commit_range = None;
+        } else if worktree {
+            if merge_base {
+                args.push(self.merge_base(from, "HEAD")?);
+            } else {
+                args.push(from.to_string());
+            }
+            commit_range = None;
+        } else if merge_base {
+            let base = self.merge_base(from, to)?;
+            commit_range = Some(format!("{base}..{to}"));
+            args.push(commit_range.clone().unwrap());
+        } else {
+            commit_range = Some(format!("{from}..{to}"));
+            args.push(from.to_string());
+            args.push(to.to_string());
+        }
+        Ok((args, commit_range))
+    }
+
+    fn git_owned(&self, args: &[String]) -> Result<std::process::Output> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let first_line = stderr
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("unknown git error");
+            bail!("{first_line}");
+        }
+        Ok(output)
+    }
+}
+
+struct NameStatusEntry {
+    status: char,
+    old_path: Option<String>,
+    new_path: Option<String>,
+}
+
+fn parse_name_status(bytes: &[u8]) -> Result<Vec<NameStatusEntry>> {
+    let tokens: Vec<String> = bytes
+        .split(|byte| *byte == 0)
+        .filter(|token| !token.is_empty())
+        .map(|token| String::from_utf8_lossy(token).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let status_text = &tokens[idx];
+        idx += 1;
+        let Some(status) = status_text.chars().next() else {
+            continue;
+        };
+        if matches!(status, 'R' | 'C') {
+            if idx + 1 >= tokens.len() {
+                bail!("malformed git name-status rename record");
+            }
+            out.push(NameStatusEntry {
+                status,
+                old_path: Some(tokens[idx].clone()),
+                new_path: Some(tokens[idx + 1].clone()),
+            });
+            idx += 2;
+        } else {
+            let Some(path) = tokens.get(idx).cloned() else {
+                bail!("malformed git name-status record");
+            };
+            idx += 1;
+            let old_path = if status == 'A' {
+                None
+            } else {
+                Some(path.clone())
+            };
+            let new_path = if status == 'D' { None } else { Some(path) };
+            out.push(NameStatusEntry {
+                status,
+                old_path,
+                new_path,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn parse_numstat(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let tokens: Vec<&[u8]> = bytes
+        .split(|byte| *byte == 0)
+        .filter(|token| !token.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let token = tokens[idx];
+        idx += 1;
+        let text = String::from_utf8_lossy(token);
+        let mut parts = text.splitn(3, '\t');
+        let add = parts.next().unwrap_or("");
+        let del = parts.next().unwrap_or("");
+        let path = parts.next().unwrap_or("");
+        // Rename/copy records put an empty path in the first token and the
+        // two paths in the following tokens.
+        if path.is_empty() && idx + 1 < tokens.len() {
+            idx += 2;
+        }
+        let insertions = add.parse::<usize>().unwrap_or(0);
+        let deletions = del.parse::<usize>().unwrap_or(0);
+        out.push((insertions, deletions));
+    }
+    out
+}
+
+fn count_nul_tokens(bytes: &[u8]) -> usize {
+    bytes
+        .split(|byte| *byte == 0)
+        .filter(|token| !token.is_empty())
+        .count()
 }

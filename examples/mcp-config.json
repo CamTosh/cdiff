@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cdiff": {
+      "command": "cdiff-mcp",
+      "args": []
+    }
+  }
+}

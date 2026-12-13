@@ -55,6 +55,7 @@ fn symbol(
         identity_hash: hash_identity("function", name, &signature_hash, &body_hash),
         shingles: shingles(&body_tokens, 3),
         is_public: true,
+        branch: None,
         parse_quality: ParseQuality::Ok,
     }
 }
@@ -660,4 +661,97 @@ fn origin_and_signature_change_are_one_container_modify() {
         aspects.iter().any(|value| value == "signature"),
         "{aspects:?}"
     );
+}
+
+#[test]
+fn namespace_moved_under_a_new_parent_is_a_container_move() {
+    // Old: `namespace B { run }` at top level.
+    // New: `namespace A { namespace B { run } }`.
+    let old_b = Container::new(
+        ContainerKind::Namespace,
+        "B",
+        ContainerOrigin::Unspecified,
+        None,
+        "a.cpp",
+        range(2),
+        true,
+    );
+    let new_a = Container::new(
+        ContainerKind::Namespace,
+        "A",
+        ContainerOrigin::Unspecified,
+        None,
+        "a.cpp",
+        range(1),
+        true,
+    );
+    let new_b = Container::new(
+        ContainerKind::Namespace,
+        "B",
+        ContainerOrigin::Unspecified,
+        Some(&new_a),
+        "a.cpp",
+        range(2),
+        true,
+    );
+    let old = unit(
+        "a.cpp",
+        vec![symbol(
+            "a.cpp",
+            SymbolKind::Function,
+            "run",
+            "B.run",
+            Some("B"),
+            Some(&old_b),
+            &["return", "1", ";", "int", "f"],
+            3,
+        )],
+        vec![old_b],
+    );
+    let new = unit(
+        "a.cpp",
+        vec![symbol(
+            "a.cpp",
+            SymbolKind::Function,
+            "run",
+            "A.B.run",
+            Some("A.B"),
+            Some(&new_b),
+            &["return", "1", ";", "int", "f"],
+            4,
+        )],
+        vec![new_a, new_b],
+    );
+
+    let result = diff_units(&old, &new, &Options::default());
+    assert!(
+        result.changes.is_empty(),
+        "child symbol should move with its namespace: {:#?}",
+        result.changes
+    );
+    let moved = result
+        .container_changes
+        .iter()
+        .find(|change| change.name == "B")
+        .expect("B container change");
+    assert_eq!(
+        moved.kind,
+        ChangeType::Move,
+        "{:#?}",
+        result.container_changes
+    );
+    assert!(
+        !result
+            .container_changes
+            .iter()
+            .any(|change| change.name == "B" && change.kind == ChangeType::Remove),
+        "{:#?}",
+        result.container_changes
+    );
+    let added = result
+        .container_changes
+        .iter()
+        .find(|change| change.name == "A")
+        .expect("A container addition");
+    assert_eq!(added.kind, ChangeType::Add);
 }

@@ -53,7 +53,11 @@
             "csharp",
             "swift",
             "ruby",
-            "bash"
+            "bash",
+            "json",
+            "yaml",
+            "sql",
+            "markdown"
           ],
           "description": "Language of both inline snippets."
         },
@@ -190,6 +194,64 @@
           "type": "boolean",
           "default": false,
           "description": "Only include changes to public symbols."
+        },
+        "detail": {
+          "enum": [
+            "manifest",
+            "summary",
+            "full"
+          ],
+          "default": "full",
+          "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."
+        },
+        "snippets": {
+          "type": "boolean",
+          "default": true,
+          "description": "Attach changed-line snippets."
+        },
+        "snippet_lines": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 4,
+          "description": "Maximum changed lines per side of one hunk."
+        },
+        "max_hunks": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 8,
+          "description": "Maximum hunks per change; 0 means unlimited."
+        },
+        "impact": {
+          "enum": [
+            "off",
+            "changed",
+            "repo"
+          ],
+          "default": "repo",
+          "description": "Where reference checks look."
+        },
+        "impact_sites": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3,
+          "description": "Maximum reference sites per change."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 100,
+          "description": "Page size for changes; 0 means unlimited."
+        },
+        "max_skipped_files": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 50,
+          "description": "Maximum skipped files listed; counts stay exact."
         }
       }
     }

@@ -159,10 +159,18 @@ pub fn node_text(node: Node<'_>, source: &str) -> String {
 pub fn range(node: Node<'_>) -> SourceRange {
     let start = node.start_position();
     let end = node.end_position();
+    // A node that ends at column 0 on the next line ends at the end of the
+    // previous line; reporting the next line would make one-line macros and
+    // directives swallow their following line (and hunk clipping with them).
+    let end_line = if end.column == 0 && end.row > 0 {
+        end.row
+    } else {
+        end.row + 1
+    };
     SourceRange {
         start_line: (start.row + 1) as u32,
         start_column: (start.column + 1) as u32,
-        end_line: (end.row + 1) as u32,
+        end_line: end_line as u32,
         end_column: (end.column + 1) as u32,
     }
 }
@@ -227,6 +235,7 @@ pub fn make_symbol(parts: SymbolParts) -> Symbol {
         identity_hash,
         shingles,
         is_public: parts.is_public,
+        branch: None,
         parse_quality: sd_core::model::ParseQuality::Ok,
     }
 }
@@ -313,12 +322,13 @@ pub fn dedupe_symbols(symbols: &mut Vec<Symbol>) {
                 symbol.body_hash,
             ))
         } else {
-            // The qualified name already encodes the scope, and preprocessor
-            // alternatives can produce copies under different container ids.
+            // The qualified name encodes the scope. Preprocessor branch
+            // alternatives legitimately share it, so branch is part of the key.
             seen_declarations.insert((
                 symbol.kind,
                 symbol.qualified_name.clone(),
                 symbol.file.clone(),
+                symbol.branch.clone(),
             ))
         }
     });

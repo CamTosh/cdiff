@@ -1,0 +1,255 @@
+//! End-to-end document diffs: JSON, YAML, Markdown and SQL must produce real
+//! semantic changes, hunks and honest degraded coverage rather than silence.
+
+use sd_core::model::{Language, ParseQuality};
+use sd_core::pipeline::build_response;
+use sd_core::schema::{ChangeType, Options};
+use sd_lang::parse;
+
+fn diff(language: Language, old: &str, new: &str, path: &str) -> sd_core::schema::DiffResponse {
+    let old_unit = parse(language, path, old);
+    let new_unit = parse(language, path, new);
+    build_response(
+        &old_unit,
+        &new_unit,
+        old,
+        new,
+        &Options::default(),
+        Default::default(),
+    )
+}
+
+#[test]
+fn document_extensions_are_detected() {
+    assert_eq!(
+        Language::from_extension("package.json"),
+        Some(Language::Json)
+    );
+    assert_eq!(
+        Language::from_extension("tsconfig.jsonc"),
+        Some(Language::Json)
+    );
+    assert_eq!(Language::from_extension("config.yml"), Some(Language::Yaml));
+    assert_eq!(
+        Language::from_extension("notes.md"),
+        Some(Language::Markdown)
+    );
+    assert_eq!(
+        Language::from_extension("001_init.sql"),
+        Some(Language::Sql)
+    );
+}
+
+#[test]
+fn json_reports_key_add_modify_rename_without_parent_noise() {
+    let old = r#"{
+  "name": "api",
+  "version": 1,
+  "limits": { "cpu": 1 },
+  "same": "v"
+}
+"#;
+    let new = r#"{
+  "name": "api",
+  "version": 2,
+  "limits": { "cpu": 2 },
+  "renamed": "v",
+  "added": true
+}
+"#;
+    let response = diff(Language::Json, old, new, "config.json");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(
+        names.contains(&(ChangeType::Modify, "version")),
+        "{names:?}"
+    );
+    assert!(names.contains(&(ChangeType::Modify, "cpu")), "{names:?}");
+    assert!(
+        names.contains(&(ChangeType::Rename, "renamed")),
+        "{names:?}"
+    );
+    assert!(names.contains(&(ChangeType::Add, "added")), "{names:?}");
+    assert!(
+        !names.iter().any(|(_, name)| *name == "limits"),
+        "container keys must not duplicate child changes: {names:?}"
+    );
+    assert!(
+        response
+            .changes
+            .iter()
+            .any(|change| !change.hunks.is_empty()),
+        "snippets should be attached: {:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn yaml_reports_nested_value_and_key_changes() {
+    let old = "service:\n  replicas: 2\n  image: api:v1\n  legacy: true\n";
+    let new = "service:\n  replicas: 3\n  image: api:v2\n  current: true\n";
+    let response = diff(Language::Yaml, old, new, "deploy.yaml");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(
+        names.contains(&(ChangeType::Modify, "replicas")),
+        "{names:?}"
+    );
+    assert!(names.contains(&(ChangeType::Modify, "image")), "{names:?}");
+    assert!(
+        names.contains(&(ChangeType::Rename, "current")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn markdown_reports_section_edits_and_heading_renames() {
+    let old = "# Guide\n\nIntro.\n\n## Install\n\nRun cargo.\n\n## Usage\n\nUse it.\n";
+    let new =
+        "# Guide\n\nIntro two.\n\n## Install\n\nRun the installer.\n\n## Usage guide\n\nUse it.\n";
+    let response = diff(Language::Markdown, old, new, "README.md");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert!(names.contains(&(ChangeType::Modify, "Guide")), "{names:?}");
+    assert!(
+        names.contains(&(ChangeType::Modify, "Install")),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&(ChangeType::Rename, "Usage guide")),
+        "{names:?}"
+    );
+    assert_ne!(
+        response.risk.level,
+        sd_core::schema::RiskLevel::High,
+        "a docs heading change is not a breaking code API change: {:?}",
+        response.risk
+    );
+}
+
+#[test]
+fn sql_reports_column_and_index_additions() {
+    let old = "CREATE TABLE users (\n  id SERIAL PRIMARY KEY,\n  email TEXT NOT NULL\n);\nCREATE INDEX idx_users_email ON users (email);\n";
+    let new = "CREATE TABLE users (\n  id SERIAL PRIMARY KEY,\n  email TEXT NOT NULL,\n  created_at TIMESTAMPTZ\n);\nCREATE INDEX idx_users_email ON users (email);\nCREATE INDEX idx_users_created ON users (created_at);\n";
+    let response = diff(Language::Sql, old, new, "001_users.sql");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| (change.kind, change.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            (ChangeType::Add, "created_at"),
+            (ChangeType::Add, "idx_users_created")
+        ],
+        "{names:?}"
+    );
+}
+
+#[test]
+fn invalid_json_is_degraded_and_never_silently_empty() {
+    let old = "{\"a\": 1}\n";
+    let new = "{\"a\": 1\n";
+    let old_unit = parse(Language::Json, "broken.json", old);
+    assert_eq!(old_unit.parse_quality, ParseQuality::Ok);
+    let response = diff(Language::Json, old, new, "broken.json");
+    assert_eq!(response.coverage.files_degraded, 1);
+    assert!(
+        response
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "parse_degraded"),
+        "{:?}",
+        response.warnings
+    );
+    assert!(
+        !response.changes.is_empty(),
+        "a malformed document must still show a whole-document change"
+    );
+    assert!(
+        response
+            .changes
+            .iter()
+            .any(|change| change.name == "document"),
+        "{:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn jsonc_comments_are_supported_without_losing_key_changes() {
+    let old = "{\n  // build config\n  \"strict\": true\n}\n";
+    let new = "{\n  // build config\n  /* stricter */\n  \"strict\": true,\n  \"target\": \"es2022\"\n}\n";
+    let old_unit = parse(Language::Json, "tsconfig.jsonc", old);
+    assert_eq!(old_unit.parse_quality, ParseQuality::Ok);
+    let response = diff(Language::Json, old, new, "tsconfig.jsonc");
+    assert_eq!(response.coverage.files_degraded, 0);
+    assert!(
+        response
+            .changes
+            .iter()
+            .any(|change| change.kind == ChangeType::Add && change.name == "target"),
+        "{:?}",
+        response.changes
+    );
+}
+
+#[test]
+fn sql_drop_and_alter_actions_are_named_as_operations() {
+    let old = "CREATE TABLE users (\n  id SERIAL PRIMARY KEY,\n  email TEXT\n);\n";
+    let new = "CREATE TABLE users (\n  id SERIAL PRIMARY KEY,\n  email TEXT\n);\nALTER TABLE users DROP COLUMN email;\nALTER TABLE users ALTER COLUMN id TYPE BIGINT;\n";
+    let response = diff(Language::Sql, old, new, "002_users.sql");
+    let names: Vec<_> = response
+        .changes
+        .iter()
+        .map(|change| change.name.as_str())
+        .collect();
+    assert!(names.contains(&"drop_column:email"), "{names:?}");
+    assert!(names.contains(&"alter_column:id"), "{names:?}");
+}
+
+#[test]
+fn sql_dollar_quoted_string_case_is_a_real_change() {
+    let old = "CREATE FUNCTION label() RETURNS text AS $$ SELECT 'ABC' $$ LANGUAGE sql;\n";
+    let new = "CREATE FUNCTION label() RETURNS text AS $$ SELECT 'abc' $$ LANGUAGE sql;\n";
+    let response = diff(Language::Sql, old, new, "003_label.sql");
+    assert_eq!(response.changes.len(), 1, "{:?}", response.changes);
+    assert_eq!(response.changes[0].kind, ChangeType::Modify);
+    assert_eq!(response.changes[0].name, "label");
+}
+
+#[test]
+fn deeply_nested_json_is_degraded_not_a_stack_overflow() {
+    let source = "[".repeat(1_000);
+    let unit = parse(Language::Json, "deep.json", &source);
+    assert_eq!(unit.parse_quality, ParseQuality::Degraded);
+    assert!(!unit.warnings.is_empty());
+}
+
+#[test]
+fn json_trailing_content_is_degraded() {
+    let source = "{\"a\": 1} this is not json\n";
+    let unit = parse(Language::Json, "bad.json", source);
+    assert_eq!(unit.parse_quality, ParseQuality::Degraded);
+    assert!(unit
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("trailing")));
+}
+
+#[test]
+fn jsonc_trailing_commas_are_tolerated() {
+    let source = "{\"a\": 1,}\n";
+    let unit = parse(Language::Json, "tsconfig.jsonc", source);
+    assert_eq!(unit.parse_quality, ParseQuality::Ok);
+}

@@ -478,9 +478,10 @@ struct S { int id; };
         maybe_symbol(&unit, "prototype").is_none(),
         "prototypes stay unextracted"
     );
-    assert!(
-        maybe_symbol(&unit, "MACRO").is_none(),
-        "macros are out of scope"
+    assert_eq!(
+        symbol(&unit, "MACRO").kind,
+        SymbolKind::Macro,
+        "preprocessor macros are declarations now"
     );
 
     let marked = symbol(&unit, "MARKED");
@@ -1318,4 +1319,107 @@ namespace Sample
     assert!(containers(&unit, ContainerKind::Namespace)
         .iter()
         .any(|container| container.qualified_name == "Sample"));
+}
+
+// ---------------------------------------------------------------------------
+// C/C++ macros, typedefs, preprocessor branches
+// ---------------------------------------------------------------------------
+
+#[test]
+fn c_macros_are_extracted_with_signature_and_body() {
+    let unit = parse(
+        Language::C,
+        "a.h",
+        "#define MAX 10\n#define SQUARE(x) ((x) * (x))\n#define FLAG\n",
+    );
+    let max = symbol(&unit, "MAX");
+    assert_eq!(max.kind, SymbolKind::Macro);
+    assert_eq!(max.signature_text, "#define MAX");
+    let square = symbol(&unit, "SQUARE");
+    assert_eq!(square.kind, SymbolKind::Macro);
+    assert_eq!(square.signature_text, "#define SQUARE(x)");
+    assert!(maybe_symbol(&unit, "FLAG").is_some());
+}
+
+#[test]
+fn c_multiple_typedef_declarators_and_function_pointers_are_extracted() {
+    let unit = parse(
+        Language::C,
+        "a.h",
+        "typedef int A, *B;\ntypedef void (*callback_t)(int);\ntypedef int matrix_t[3][4];\n",
+    );
+    let a = symbol(&unit, "A");
+    assert_eq!(a.kind, SymbolKind::TypeAlias);
+    let b = symbol(&unit, "B");
+    assert_eq!(b.kind, SymbolKind::TypeAlias);
+    assert!(b.signature_text.contains('*'));
+    let callback = symbol(&unit, "callback_t");
+    assert_eq!(callback.kind, SymbolKind::TypeAlias);
+    assert!(callback.signature_text.contains("(*callback_t)"));
+    let matrix = symbol(&unit, "matrix_t");
+    assert!(matrix.signature_text.contains("[3][4]"));
+}
+
+#[test]
+fn c_function_pointer_variables_are_extracted() {
+    let unit = parse(
+        Language::C,
+        "a.c",
+        "void (*handler)(int) = 0;\nint (*handlers[2])(int) = { 0, 0 };\n",
+    );
+    assert_eq!(symbol(&unit, "handler").kind, SymbolKind::Var);
+    assert_eq!(symbol(&unit, "handlers").kind, SymbolKind::Var);
+}
+
+#[test]
+fn c_preprocessor_branches_keep_both_definitions_and_their_conditions() {
+    let unit = parse(
+        Language::C,
+        "a.c",
+        "#ifdef FEATURE\nint value(void) { return 1; }\n#else\nint value(void) { return 2; }\n#endif\n",
+    );
+    let values: Vec<&Symbol> = unit
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name == "value")
+        .collect();
+    assert_eq!(values.len(), 2, "{:?}", values);
+    assert_eq!(values[0].branch.as_deref(), Some("#ifdef FEATURE"));
+    assert_eq!(values[1].branch.as_deref(), Some("#ifdef FEATURE > #else"));
+}
+
+#[test]
+fn cpp_macros_and_branches_are_extracted() {
+    let unit = parse(
+        Language::Cpp,
+        "a.hpp",
+        "#define API(x) x\n#ifdef USE_A\nint pick() { return 1; }\n#else\nint pick() { return 2; }\n#endif\n",
+    );
+    assert_eq!(symbol(&unit, "API").kind, SymbolKind::Macro);
+    let picks: Vec<&Symbol> = unit
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name == "pick")
+        .collect();
+    assert_eq!(picks.len(), 2);
+    assert!(picks.iter().all(|symbol| symbol.branch.is_some()));
+}
+
+#[test]
+fn swift_macros_are_extracted_and_modified() {
+    let old = parse(
+        Language::Swift,
+        "A.swift",
+        "@freestanding(expression)\npublic macro stringify<T>(_ value: T) -> (T, String) = #externalMacro(module: \"M\", type: \"S\")\n",
+    );
+    let new = parse(
+        Language::Swift,
+        "A.swift",
+        "@freestanding(expression)\npublic macro stringify<T>(_ value: T) -> (T, String) = #externalMacro(module: \"N\", type: \"S\")\n",
+    );
+    assert_eq!(symbol(&old, "stringify").kind, SymbolKind::Macro);
+    let result = diff_units(&old, &new, &Options::default());
+    assert_eq!(result.changes.len(), 1, "{:#?}", result.changes);
+    assert_eq!(result.changes[0].kind, ChangeType::Modify);
+    assert_eq!(result.changes[0].name, "stringify");
 }

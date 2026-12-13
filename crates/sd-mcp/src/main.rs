@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result};
 use sd_core::model::Language;
-use sd_core::schema::{DiffRequest, Options, RequestSource};
+use sd_core::schema::{Detail, DiffRequest, ImpactMode, Options, RequestSource};
 use sd_engine::{Engine, EngineError};
 use sd_format::{render, Format};
 use serde_json::{json, Value};
@@ -56,7 +56,7 @@ fn main() -> Result<()> {
 
 fn print_help() {
     println!(
-        "cdiff-mcp {}\n\nMCP stdio server for cdiff.\n\nTools:\n  diff_worktree  HEAD vs working tree (or index with staged=true)\n  diff_range     any two git revisions, optional merge_base\n  diff_files     two source strings\n\nTool output defaults to TOON; pass format=json for the full contract.\n\nRun without arguments to start the stdio server.",
+        "cdiff-mcp {}\n\nMCP stdio server for cdiff.\n\nTools:\n  diff_worktree  HEAD vs working tree (or index with staged=true)\n  diff_range     any two git revisions, optional merge_base\n  diff_manifest  cheap file manifest, no parsing (--stat)\n  diff_files     two source strings\n\nTool output defaults to TOON; pass format=json for the full contract.\n\nRun without arguments to start the stdio server.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -122,7 +122,15 @@ fn tools() -> Vec<Value> {
                     "staged": {"type": "boolean", "default": false},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
+                    "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
+                    "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
+                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0},
+                    "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
                 }
             }
         }),
@@ -139,9 +147,32 @@ fn tools() -> Vec<Value> {
                     "paths": {"type": "array", "items": {"type": "string"}},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
+                    "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
+                    "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
+                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0},
+                    "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
                 },
                 "required": ["from", "to"]
+            }
+        }),
+        json!({
+            "name": "diff_manifest",
+            "description": "Cheap manifest of changed files with insertion/deletion counts. Does not parse, so it never makes semantic claims. Use it to decide what to diff next.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "Repository path (default .)."},
+                    "from": {"type": "string", "description": "Old revision (default HEAD)."},
+                    "to": {"type": "string", "description": "New revision, WORKTREE or INDEX (default WORKTREE)."},
+                    "merge_base": {"type": "boolean", "default": false},
+                    "paths": {"type": "array", "items": {"type": "string"}},
+                    "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"}
+                }
             }
         }),
         json!({
@@ -150,7 +181,7 @@ fn tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "language": {"type": "string", "enum": ["typescript", "javascript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift", "ruby", "bash"]},
+                    "language": {"type": "string", "enum": ["typescript", "javascript", "tsx", "python", "go", "rust", "php", "c", "cpp", "zig", "java", "csharp", "swift", "ruby", "bash", "json", "yaml", "sql", "markdown"]},
                     "old": {"type": "string"},
                     "new": {"type": "string"},
                     "old_path": {"type": "string", "description": "Path of the old side used in locations, for example `src/api.ts`."},
@@ -158,7 +189,15 @@ fn tools() -> Vec<Value> {
                     "path": {"type": "string", "description": "Deprecated alias for old_path."},
                     "format": {"type": "string", "enum": ["toon", "json", "text"], "default": "toon"},
                     "min_confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."}
+                    "public_only": {"type": "boolean", "default": false, "description": "Only include public symbols."},
+                    "detail": {"type": "string", "enum": ["manifest", "summary", "full"], "default": "full", "description": "manifest is cheap and parse-free; summary omits snippets and impact sites."},
+                    "snippets": {"type": "boolean", "default": true, "description": "Attach changed-line snippets."},
+                    "snippet_lines": {"type": "integer", "minimum": 0, "default": 4},
+                    "max_hunks": {"type": "integer", "minimum": 0, "default": 8},
+                    "impact": {"type": "string", "enum": ["off", "changed", "repo"], "default": "repo", "description": "Reference check scope."},
+                    "impact_sites": {"type": "integer", "minimum": 0, "default": 3},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0},
+                    "limit": {"type": "integer", "minimum": 0, "default": 100, "description": "Page size; 0 means unlimited."},
                 },
                 "required": ["language", "old", "new"]
             }
@@ -233,6 +272,56 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
         .get("public_only")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
+    if let Some(value) = arguments.get("detail").and_then(|value| value.as_str()) {
+        options.detail = match value {
+            "manifest" => Detail::Manifest,
+            "summary" => Detail::Summary,
+            "full" => Detail::Full,
+            other => {
+                return Err(EngineError::invalid(
+                    format!("invalid detail `{other}`"),
+                    "Use detail=manifest, detail=summary or detail=full.",
+                ))
+            }
+        };
+    }
+    if let Some(value) = arguments.get("snippets").and_then(|value| value.as_bool()) {
+        options.snippets = value;
+    }
+    if let Some(value) = arguments
+        .get("snippet_lines")
+        .and_then(|value| value.as_u64())
+    {
+        options.snippet_lines = value as usize;
+    }
+    if let Some(value) = arguments.get("max_hunks").and_then(|value| value.as_u64()) {
+        options.max_hunks = value as usize;
+    }
+    if let Some(value) = arguments.get("impact").and_then(|value| value.as_str()) {
+        options.impact = match value {
+            "off" => ImpactMode::Off,
+            "changed" => ImpactMode::Changed,
+            "repo" => ImpactMode::Repo,
+            other => {
+                return Err(EngineError::invalid(
+                    format!("invalid impact `{other}`"),
+                    "Use impact=off, impact=changed or impact=repo.",
+                ))
+            }
+        };
+    }
+    if let Some(value) = arguments
+        .get("impact_sites")
+        .and_then(|value| value.as_u64())
+    {
+        options.impact_sites = value as usize;
+    }
+    if let Some(value) = arguments.get("offset").and_then(|value| value.as_u64()) {
+        options.offset = value as usize;
+    }
+    if let Some(value) = arguments.get("limit").and_then(|value| value.as_u64()) {
+        options.limit = value as usize;
+    }
     let repo = arguments
         .get("repo")
         .and_then(|value| value.as_str())
@@ -240,7 +329,35 @@ fn build_request(name: &str, arguments: &Value) -> Result<(DiffRequest, Format),
         .to_string();
     let paths = string_array(arguments.get("paths"));
 
+    if name == "diff_manifest" {
+        options.detail = Detail::Manifest;
+    }
     let source = match name {
+        "diff_manifest" => RequestSource::Git {
+            repo,
+            from: Some(
+                arguments
+                    .get("from")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("HEAD")
+                    .to_string(),
+            ),
+            to: Some(
+                arguments
+                    .get("to")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("WORKTREE")
+                    .to_string(),
+            ),
+            revspec: None,
+            staged: false,
+            base: None,
+            merge_base: arguments
+                .get("merge_base")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+            paths,
+        },
         "diff_worktree" => RequestSource::Git {
             repo,
             from: Some("HEAD".to_string()),

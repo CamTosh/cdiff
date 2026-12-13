@@ -1,6 +1,6 @@
 # Language fixture corpus
 
-Each supported language has two old/new pairs:
+Each supported code language has two old/new pairs:
 
 - `service/` — a realistic service refactor: one rename, one signature/body
   modification, one addition and one removal;
@@ -9,6 +9,9 @@ Each supported language has two old/new pairs:
 
 Languages with data members also have a `fields/` pair that renames a field or
 property.
+
+JSON, YAML, Markdown and SQL have a `service/` pair only. Their extractors are
+heuristic document parsers, so a formatting-only no-op is not asserted.
 
 `manifest.json` is the source of truth. Every entry lists the language, case,
 paths and expected `(change type, name)` pairs.
@@ -35,6 +38,6 @@ python3 bench/fixture_bench.py
 
 To add a language, add a directory with `service` and `format` pairs (and
 `fields` where applicable), then add the manifest entries with exact expected
-changes. The test asserts 15
-languages/42 cases, so update those counts deliberately when extending the
+changes. The test asserts 19
+languages/46 cases, so update those counts deliberately when extending the
 corpus.

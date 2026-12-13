@@ -1,120 +1,247 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "engine": {
     "name": "cdiff",
     "version": "0.1.0",
     "grammars": {
-      "typescript": "0.23",
-      "python": "0.23",
-      "go": "0.23"
-    }
+      "bash": "0.25.1",
+      "c": "0.24.2",
+      "cpp": "0.23.4",
+      "csharp": "0.24.0",
+      "go": "0.25.0",
+      "java": "0.23.5",
+      "javascript": "0.25.0",
+      "php": "0.25.2",
+      "python": "0.25.0",
+      "ruby": "0.23.1",
+      "rust": "0.24.2",
+      "swift": "0.7.4",
+      "tsx": "0.23.2",
+      "typescript": "0.23.2",
+      "zig": "1.1.2"
+    },
+    "documents": [
+      "json",
+      "yaml",
+      "sql",
+      "markdown"
+    ]
   },
   "language": "typescript",
   "mode": "fast",
+  "detail": "full",
   "changes": [
     {
-      "id": "chg_7f3a",
+      "id": "chg_424e126af097",
       "type": "rename",
-      "symbol_kind": "function",
+      "symbol_kind": "method",
       "name": "getUser",
       "old": {
-        "file": "src/api.ts",
-        "qualified_name": "fetchUser",
+        "file": "fixtures/languages/typescript/service/old.ts",
+        "qualified_name": "UserService.fetchUser",
         "range": {
-          "start_line": 12,
-          "start_column": 1,
-          "end_line": 18,
-          "end_column": 2
+          "start_line": 6,
+          "start_column": 3,
+          "end_line": 8,
+          "end_column": 4
         }
       },
       "new": {
-        "file": "src/api.ts",
-        "qualified_name": "getUser",
+        "file": "fixtures/languages/typescript/service/new.ts",
+        "qualified_name": "UserService.getUser",
         "range": {
-          "start_line": 12,
-          "start_column": 1,
-          "end_line": 18,
-          "end_column": 2
+          "start_line": 6,
+          "start_column": 3,
+          "end_line": 8,
+          "end_column": 4
         }
       },
-      "confidence": 0.99,
+      "confidence": 0.97,
       "confidence_bucket": "high",
       "evidence": [
         "body_hash_equal",
-        "same_file",
-        "same_parent",
-        "name_changed"
+        "signature_equal",
+        "name_changed",
+        "different_file",
+        "same_parent"
       ],
       "attributes": {
+        "breaking": true,
+        "moved_with_file": true,
+        "public": true,
         "renamed_from": "fetchUser"
+      },
+      "hunks": [
+        {
+          "old": {
+            "start_line": 6,
+            "end_line": 6
+          },
+          "new": {
+            "start_line": 6,
+            "end_line": 6
+          },
+          "removed": [
+            "  async fetchUser(id: string): Promise<User> {"
+          ],
+          "added": [
+            "  async getUser(id: string): Promise<User> {"
+          ],
+          "truncated": false
+        }
+      ],
+      "impact": {
+        "kind": "stale_references",
+        "status": "no_references_found",
+        "method": "text_scan",
+        "scope": "inline:new",
+        "references": 0,
+        "sites": [],
+        "truncated": false,
+        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
       }
     },
     {
-      "id": "chg_4c1d",
+      "id": "chg_7dac1cbb99a0",
       "type": "modify",
-      "symbol_kind": "function",
-      "name": "login",
+      "symbol_kind": "method",
+      "name": "saveUser",
       "old": {
-        "file": "src/api.ts",
-        "qualified_name": "login",
+        "file": "fixtures/languages/typescript/service/old.ts",
+        "qualified_name": "UserService.saveUser",
         "range": {
-          "start_line": 31,
-          "start_column": 1,
-          "end_line": 40,
-          "end_column": 2
+          "start_line": 10,
+          "start_column": 3,
+          "end_line": 12,
+          "end_column": 4
         }
       },
       "new": {
-        "file": "src/api.ts",
-        "qualified_name": "login",
+        "file": "fixtures/languages/typescript/service/new.ts",
+        "qualified_name": "UserService.saveUser",
         "range": {
-          "start_line": 31,
-          "start_column": 1,
-          "end_line": 42,
-          "end_column": 2
+          "start_line": 10,
+          "start_column": 3,
+          "end_line": 13,
+          "end_column": 4
         }
       },
-      "confidence": 0.96,
+      "confidence": 0.95,
       "confidence_bucket": "high",
       "evidence": [
         "signature_changed",
-        "body_hash_similar",
-        "same_file",
-        "metadata_changed"
+        "same_name",
+        "different_file",
+        "same_parent",
+        "same_qualified_name"
       ],
       "attributes": {
         "aspects": [
           "signature",
-          "metadata"
+          "body"
         ],
         "breaking": true,
+        "moved_with_file": true,
+        "public": true,
         "signature": {
-          "before": "login(email: string): Promise<Session>",
-          "after": "login(email: string, remember: boolean): Promise<Session>"
-        },
-        "metadata": {
-          "decorators": {
-            "before": [],
-            "after": [
-              "@memoize"
-            ]
-          }
+          "before": "saveUser(user: User): Promise<void>",
+          "after": "saveUser(user: User, audit: boolean): Promise<void>"
         }
+      },
+      "hunks": [
+        {
+          "old": {
+            "start_line": 10,
+            "end_line": 10
+          },
+          "new": {
+            "start_line": 10,
+            "end_line": 10
+          },
+          "removed": [
+            "  async saveUser(user: User): Promise<void> {"
+          ],
+          "added": [
+            "  async saveUser(user: User, audit: boolean): Promise<void> {"
+          ],
+          "truncated": false
+        },
+        {
+          "new": {
+            "start_line": 12,
+            "end_line": 12
+          },
+          "removed": [],
+          "added": [
+            "    if (audit) await this.db.audit(user);"
+          ],
+          "truncated": false
+        }
+      ],
+      "impact": {
+        "kind": "call_sites",
+        "status": "no_references_found",
+        "method": "text_scan",
+        "scope": "inline:new",
+        "references": 0,
+        "sites": [],
+        "truncated": false,
+        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
       }
     },
     {
-      "id": "chg_5b0c",
-      "type": "remove",
-      "symbol_kind": "function",
-      "name": "legacyLogin",
-      "old": {
-        "file": "src/api.ts",
-        "qualified_name": "legacyLogin",
+      "id": "chg_905a7517d4b7",
+      "type": "add",
+      "symbol_kind": "method",
+      "name": "listUsers",
+      "old": null,
+      "new": {
+        "file": "fixtures/languages/typescript/service/new.ts",
+        "qualified_name": "UserService.listUsers",
         "range": {
-          "start_line": 55,
-          "start_column": 1,
-          "end_line": 60,
-          "end_column": 2
+          "start_line": 15,
+          "start_column": 3,
+          "end_line": 17,
+          "end_column": 4
+        }
+      },
+      "confidence": 1.0,
+      "confidence_bucket": "high",
+      "evidence": [
+        "new_symbol"
+      ],
+      "attributes": {
+        "breaking": false,
+        "public": true
+      },
+      "hunks": [
+        {
+          "new": {
+            "start_line": 15,
+            "end_line": 16
+          },
+          "removed": [],
+          "added": [
+            "  async listUsers(): Promise<User[]> {",
+            "    return this.db.list();"
+          ],
+          "truncated": false
+        }
+      ]
+    },
+    {
+      "id": "chg_3dc83856f96b",
+      "type": "remove",
+      "symbol_kind": "method",
+      "name": "deleteUser",
+      "old": {
+        "file": "fixtures/languages/typescript/service/old.ts",
+        "qualified_name": "UserService.deleteUser",
+        "range": {
+          "start_line": 14,
+          "start_column": 3,
+          "end_line": 16,
+          "end_column": 4
         }
       },
       "new": null,
@@ -124,126 +251,55 @@
         "removed_symbol"
       ],
       "attributes": {
-        "breaking": true
-      }
-    },
-    {
-      "id": "chg_91b2",
-      "type": "move",
-      "symbol_kind": "function",
-      "name": "validateEmail",
-      "old": {
-        "file": "src/utils.ts",
-        "qualified_name": "validateEmail",
-        "range": {
-          "start_line": 4,
-          "start_column": 1,
-          "end_line": 9,
-          "end_column": 2
-        }
+        "breaking": true,
+        "public": true
       },
-      "new": {
-        "file": "src/auth.ts",
-        "qualified_name": "validateEmail",
-        "range": {
-          "start_line": 8,
-          "start_column": 1,
-          "end_line": 13,
-          "end_column": 2
+      "hunks": [
+        {
+          "old": {
+            "start_line": 14,
+            "end_line": 15
+          },
+          "removed": [
+            "  async deleteUser(id: string): Promise<void> {",
+            "    await this.db.delete(id);"
+          ],
+          "added": [],
+          "truncated": false
         }
-      },
-      "confidence": 0.97,
-      "confidence_bucket": "high",
-      "evidence": [
-        "body_hash_equal",
-        "different_file",
-        "signature_equal"
       ],
-      "attributes": {}
-    },
-    {
-      "id": "chg_8d6f",
-      "type": "add",
-      "symbol_kind": "function",
-      "name": "refreshSession",
-      "old": null,
-      "new": {
-        "file": "src/auth.ts",
-        "qualified_name": "refreshSession",
-        "range": {
-          "start_line": 15,
-          "start_column": 1,
-          "end_line": 22,
-          "end_column": 2
-        }
-      },
-      "confidence": 1.0,
-      "confidence_bucket": "high",
-      "evidence": [
-        "new_symbol"
-      ],
-      "attributes": {}
-    },
-    {
-      "id": "chg_2a8e",
-      "type": "modify",
-      "symbol_kind": "interface",
-      "name": "Session",
-      "old": {
-        "file": "src/models.ts",
-        "qualified_name": "Session",
-        "range": {
-          "start_line": 3,
-          "start_column": 1,
-          "end_line": 8,
-          "end_column": 2
-        }
-      },
-      "new": {
-        "file": "src/models.ts",
-        "qualified_name": "Session",
-        "range": {
-          "start_line": 3,
-          "start_column": 1,
-          "end_line": 9,
-          "end_column": 2
-        }
-      },
-      "confidence": 0.95,
-      "confidence_bucket": "high",
-      "evidence": [
-        "type_body_changed",
-        "same_file",
-        "same_parent"
-      ],
-      "attributes": {
-        "aspects": [
-          "type"
-        ],
-        "breaking": true
+      "impact": {
+        "kind": "stale_references",
+        "status": "no_references_found",
+        "method": "text_scan",
+        "scope": "inline:new",
+        "references": 0,
+        "sites": [],
+        "truncated": false,
+        "note": "textual scan of the supplied new source only; use git mode to check the whole repository"
       }
     }
   ],
   "container_changes": [],
   "file_changes": [
     {
-      "type": "add",
-      "old_path": null,
-      "new_path": "src/auth.ts",
+      "type": "rename",
+      "old_path": "fixtures/languages/typescript/service/old.ts",
+      "new_path": "fixtures/languages/typescript/service/new.ts",
       "confidence": 1.0,
       "attributes": {}
     }
   ],
   "dependency_changes": [],
-  "summary": "6 semantic changes, 1 container change across 4 files (412 lines changed)",
+  "summary": "4 semantic changes, 1 file change across 1 file (9 lines changed)",
   "counts": {
     "add": 1,
     "remove": 1,
     "rename": 1,
-    "moved": 1,
-    "modify": 2,
+    "moved": 0,
+    "modify": 1,
     "breaking": 3,
-    "containers": 1
+    "containers": 0
   },
   "risk": {
     "level": "high",
@@ -252,21 +308,43 @@
     ]
   },
   "stats": {
-    "files_changed": 4,
-    "lines_changed": 412,
-    "diff_hunks": 37,
-    "semantic_changes": 6,
-    "latency_ms": 38,
+    "files_changed": 1,
+    "lines_changed": 9,
+    "diff_hunks": 1,
+    "semantic_changes": 4,
+    "container_changes": 0,
+    "file_changes": 1,
+    "files_parsed": 1,
+    "files_skipped": 0,
+    "insertions": 5,
+    "deletions": 4,
+    "latency_ms": 1.744459,
     "timings": {
-      "load_ms": 2,
-      "parse_ms": 14,
-      "match_ms": 18,
-      "render_ms": 1
-    },
-    "cache": {
-      "hit": true
-    },
-    "container_changes": 1
+      "load_ms": 0.0,
+      "parse_ms": 1.568084,
+      "match_ms": 0.16124999999999998,
+      "impact_ms": 0.0,
+      "detail_ms": 0.015125,
+      "render_ms": 0.0
+    }
   },
-  "warnings": []
+  "warnings": [],
+  "coverage": {
+    "files_seen": 1,
+    "files_parsed": 1,
+    "files_skipped": 0,
+    "files_degraded": 0,
+    "skipped": [],
+    "skipped_truncated": false,
+    "scope": [],
+    "excluded_files": 0,
+    "excluded": [],
+    "excluded_truncated": false,
+    "manifest_only": false,
+    "impact_scan": {
+      "scope": "inline:new",
+      "files_scanned": 1,
+      "truncated": false
+    }
+  }
 }

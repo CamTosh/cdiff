@@ -214,6 +214,7 @@ pub(crate) struct Walker<'a, S: ClikeSpec> {
     symbols: Vec<Symbol>,
     containers: Vec<Container>,
     state: S::State,
+    branch: Vec<String>,
 }
 
 /// Parse `source` and run the shared walker.
@@ -233,6 +234,7 @@ pub(crate) fn parse<S: ClikeSpec>(spec: &S, path: &str, source: &str) -> FileUni
         symbols: Vec::new(),
         containers: Vec::new(),
         state: S::State::default(),
+        branch: Vec::new(),
     };
     walker.walk_children(root, None, None);
 
@@ -535,7 +537,21 @@ impl<'a, S: ClikeSpec> Walker<'a, S> {
     }
 
     pub(crate) fn push_symbol(&mut self, parts: SymbolParts) {
-        self.symbols.push(make_symbol(parts));
+        let mut symbol = make_symbol(parts);
+        if !self.branch.is_empty() {
+            symbol.set_branch(self.branch.join(" > "));
+        }
+        self.symbols.push(symbol);
+    }
+
+    /// Walk a preprocessor branch body with a branch label on the stack.
+    pub(crate) fn with_branch<F>(&mut self, label: String, body: F)
+    where
+        F: FnOnce(&mut Self),
+    {
+        self.branch.push(label);
+        body(self);
+        self.branch.pop();
     }
 
     pub(crate) fn push_container(&mut self, container: Container) -> Container {
@@ -655,9 +671,12 @@ pub(crate) fn c_family_declaration<S: ClikeSpec>(
     let signature_text = walker.header_text(node);
     let parent_name = parent.map(|parent| parent.name.clone());
     for declarator in declarators {
-        if contains_kind(declarator, "function_declarator") {
+        if is_function_prototype(declarator) {
             continue;
         }
+        let complex_variable = contains_kind(declarator, "function_declarator")
+            && (contains_kind(declarator, "pointer_declarator")
+                || contains_kind(declarator, "array_declarator"));
         let Some(raw_name) = declarator_text(declarator, source) else {
             continue;
         };
@@ -671,7 +690,7 @@ pub(crate) fn c_family_declaration<S: ClikeSpec>(
         } else {
             None
         };
-        if value.is_none() && (is_extern || !is_const) {
+        if value.is_none() && (is_extern || (!is_const && !complex_variable)) {
             continue;
         }
         let kind = if is_const {
@@ -703,6 +722,32 @@ pub(crate) fn c_family_declaration<S: ClikeSpec>(
             container: container.map(|container| container.id.clone()),
         });
     }
+}
+
+/// A function *prototype* (`void f(int);`) is skipped: functions are extracted
+/// from definitions. A function pointer variable (`void (*fp)(int) = f;`) is
+/// not a prototype, even though its declarator contains a function declarator.
+fn is_function_prototype(declarator: Node<'_>) -> bool {
+    let declarator = if declarator.kind() == "init_declarator" {
+        let Some(inner) = declarator.child_by_field_name("declarator") else {
+            return false;
+        };
+        inner
+    } else {
+        declarator
+    };
+    if declarator.kind() != "function_declarator" {
+        return false;
+    }
+    declarator
+        .child_by_field_name("declarator")
+        .map(|inner| {
+            matches!(
+                inner.kind(),
+                "identifier" | "qualified_identifier" | "field_identifier" | "type_identifier"
+            )
+        })
+        .unwrap_or(false)
 }
 
 /// Header text used by most grammars: source up to the first `{`, without a

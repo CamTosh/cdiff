@@ -106,13 +106,27 @@ fn capabilities_are_sane() {
             "{} must claim function coverage",
             language.as_str()
         );
-        // No adapter extracts preprocessor/declarative macros yet.
-        assert_ne!(
-            declared.macros,
-            Support::Full,
-            "{} unexpectedly claims full macro coverage",
-            language.as_str()
-        );
+        // C/C++ preprocessor macros and Swift 5.9 macro declarations are
+        // extracted; Rust macros remain a known gap.
+        match language {
+            Language::C | Language::Cpp | Language::Swift => assert_eq!(
+                declared.macros,
+                Support::Full,
+                "{} must claim macro coverage",
+                language.as_str()
+            ),
+            Language::Rust => assert_eq!(
+                declared.macros,
+                Support::None,
+                "Rust macros are a known gap"
+            ),
+            _ => assert_eq!(
+                declared.macros,
+                Support::NotApplicable,
+                "{} has no macro construct",
+                language.as_str()
+            ),
+        }
         // A language without methods in the usual sense must not claim them.
         if matches!(language, Language::Bash | Language::C) {
             assert_eq!(declared.methods, Support::NotApplicable, "{language:?}");
@@ -222,8 +236,9 @@ fn declared_capabilities_match_extracted_samples() {
 /// The capability table as documented in `docs/capability-matrix.md`.
 ///
 /// Prints the code-side table under `--nocapture` and pins the claims that are
-/// easy to overstate: no adapter extracts macros, and the `NotApplicable` cells
-/// cover constructs the language does not have.
+/// easy to overstate: macros are extracted for C/C++/Swift, Rust remains a
+/// known gap, and the `NotApplicable` cells cover constructs the language does
+/// not have.
 #[test]
 fn capability_table_is_complete_and_honest() {
     println!("| Language | functions | methods | classes | interfaces | enums | type_aliases | constructors | fields | constants | modules | macros | decorators | generics | containers |");
@@ -270,16 +285,19 @@ fn capability_table_is_complete_and_honest() {
         );
     }
 
-    // Macros: `None` where the language has macros the adapter skips, and
-    // `NotApplicable` where there is no such construct.
     for &language in Language::ALL {
         let declared = capabilities(language);
         match language {
-            Language::Rust | Language::C | Language::Cpp | Language::Swift => assert_eq!(
+            Language::C | Language::Cpp | Language::Swift => assert_eq!(
+                declared.macros,
+                Support::Full,
+                "{} must extract macros",
+                language.as_str()
+            ),
+            Language::Rust => assert_eq!(
                 declared.macros,
                 Support::None,
-                "{} has macros the adapter does not extract",
-                language.as_str()
+                "Rust macros remain a known gap"
             ),
             _ => assert_eq!(
                 declared.macros,

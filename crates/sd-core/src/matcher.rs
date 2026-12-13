@@ -4,7 +4,8 @@ use serde_json::{json, Value};
 
 use crate::hash::{hash_tokens, jaccard_sorted, name_similarity};
 use crate::model::{
-    Container, ContainerKind, ContainerOrigin, FileUnit, ParseQuality, Symbol, SymbolKind, Token,
+    Container, ContainerKind, ContainerOrigin, FileUnit, Language, ParseQuality, Symbol,
+    SymbolKind, Token,
 };
 use crate::schema::{
     Change, ChangeType, ConfidenceBucket, ContainerChange, FileChange, FileChangeType, Location,
@@ -52,6 +53,8 @@ impl MatchContext {
             new_path: Some(new_path.to_string()),
             confidence,
             attributes: BTreeMap::new(),
+            insertions: None,
+            deletions: None,
         });
     }
 }
@@ -193,6 +196,7 @@ pub fn diff_symbols_with_containers(
         let parent_changed = old_sym.parent != new_sym.parent;
         let file_changed = old_sym.file != new_sym.file;
         let metadata_changed = old_sym.metadata != new_sym.metadata;
+        let branch_changed = old_sym.branch != new_sym.branch;
         let moved_with_file = context
             .file_moves
             .get(&old_sym.file)
@@ -218,10 +222,19 @@ pub fn diff_symbols_with_containers(
         // container change; the symbol itself is not a move.
         let only_file_move = moved_with_file && !parent_changed && !moved_with_container;
         if only_file_move || moved_with_parent || moved_with_container {
-            if !sig_changed && !body_changed && !name_changed && !metadata_changed {
+            if !sig_changed
+                && !body_changed
+                && !name_changed
+                && !metadata_changed
+                && !branch_changed
+            {
                 continue;
             }
-            let change_type = if name_changed && !sig_changed && !body_changed && !metadata_changed
+            let change_type = if name_changed
+                && !sig_changed
+                && !body_changed
+                && !metadata_changed
+                && !branch_changed
             {
                 ChangeType::Rename
             } else {
@@ -257,6 +270,7 @@ pub fn diff_symbols_with_containers(
                 body_changed,
                 name_changed,
                 metadata_changed,
+                branch_changed,
                 evidence,
                 confidence_for(pair, old_sym, new_sym),
                 pair.ambiguous,
@@ -269,7 +283,7 @@ pub fn diff_symbols_with_containers(
         let change_type = match (
             moved,
             name_changed,
-            sig_changed || body_changed || metadata_changed,
+            sig_changed || body_changed || metadata_changed || branch_changed,
         ) {
             (true, _, false) => Some(ChangeType::Move),
             (true, _, true) => Some(ChangeType::Move),
@@ -299,6 +313,7 @@ pub fn diff_symbols_with_containers(
             body_changed,
             name_changed,
             metadata_changed,
+            branch_changed,
             evidence,
             confidence_for(pair, old_sym, new_sym),
             pair.ambiguous,
@@ -454,10 +469,14 @@ fn match_same_qualified_name(
     old_used: &mut [bool],
     new_used: &mut [bool],
 ) {
-    let mut by_name: HashMap<(SymbolKind, &str), Vec<usize>> = HashMap::new();
+    let mut by_name: HashMap<(SymbolKind, &str, Option<&str>), Vec<usize>> = HashMap::new();
     for (idx, sym) in new.iter().enumerate() {
         by_name
-            .entry((sym.kind, sym.qualified_name.as_str()))
+            .entry((
+                sym.kind,
+                sym.qualified_name.as_str(),
+                branch_leaf(sym.branch.as_deref()),
+            ))
             .or_default()
             .push(idx);
     }
@@ -465,7 +484,11 @@ fn match_same_qualified_name(
         if old_used[old_idx] {
             continue;
         }
-        let Some(candidates) = by_name.get(&(old_sym.kind, old_sym.qualified_name.as_str())) else {
+        let Some(candidates) = by_name.get(&(
+            old_sym.kind,
+            old_sym.qualified_name.as_str(),
+            branch_leaf(old_sym.branch.as_deref()),
+        )) else {
             continue;
         };
         if let Some(new_idx) = choose_candidate(old_sym, new, candidates, new_used) {
@@ -509,6 +532,8 @@ fn match_exact_body(
                 | SymbolKind::Module
                 | SymbolKind::Const
                 | SymbolKind::Var
+                | SymbolKind::Field
+                | SymbolKind::Macro
         ) {
             1
         } else {
@@ -537,7 +562,13 @@ fn match_exact_body(
                 &old_sym.qualified_name,
                 &sym.qualified_name,
             );
-            (child_overlap, same_name, same_scope, same_file)
+            (
+                branch_leaf(sym.branch.as_deref()) == branch_leaf(old_sym.branch.as_deref()),
+                child_overlap,
+                same_name,
+                same_scope,
+                same_file,
+            )
         };
         let best_score = viable.iter().map(|idx| score_of(*idx)).max();
         let ambiguous = viable
@@ -959,13 +990,24 @@ fn match_containers(
 
     let mut used_new: HashSet<String> = HashSet::new();
     for old_c in old_order {
+        let mut parent_unmatched = false;
         let expected_parent: Option<String> = match &old_c.parent {
             None => None,
             Some(parent_id) => match out.map.get(parent_id) {
                 Some(mapped) => Some(mapped.clone()),
-                // The parent container was not matched, so this container is
-                // reported as removed together with its parent.
-                None => continue,
+                None => {
+                    // A namespace/module/extension can move out of a removed
+                    // parent. Other container kinds stay collapsed under it.
+                    if matches!(
+                        old_c.kind,
+                        ContainerKind::Namespace | ContainerKind::Module | ContainerKind::Extension
+                    ) {
+                        parent_unmatched = true;
+                        None
+                    } else {
+                        continue;
+                    }
+                }
             },
         };
         let old_name = renamed(&old_c.name, rename_map);
@@ -1026,11 +1068,29 @@ fn match_containers(
                 if used_new.contains(&new_c.id) || new_c.kind != old_c.kind {
                     continue;
                 }
-                if new_c.parent != expected_parent {
+                if !parent_unmatched && new_c.parent != expected_parent {
                     continue;
                 }
                 if subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &new_c.id) > 0 {
                     rename_candidates.push(new_c);
+                }
+            }
+        }
+
+        // A same-named namespace/module/extension moved under a different
+        // parent while its old parent disappeared. Pair it as a move instead
+        // of reporting the parent as removed and the child as added.
+        let mut move_candidates: Vec<&Container> = Vec::new();
+        if exact.is_empty() {
+            for new_c in new {
+                if used_new.contains(&new_c.id) || new_c.kind != old_c.kind {
+                    continue;
+                }
+                if renamed(&new_c.name, rename_map) != old_name {
+                    continue;
+                }
+                if subtree_overlap(&old_subtree, &new_subtree, &old_c.id, &new_c.id) > 0 {
+                    move_candidates.push(new_c);
                 }
             }
         }
@@ -1040,6 +1100,8 @@ fn match_containers(
             candidate = Some((exact, "exact"));
         } else if !origin_candidates.is_empty() {
             candidate = Some((origin_candidates, "origin"));
+        } else if !move_candidates.is_empty() {
+            candidate = Some((move_candidates, "move"));
         } else if !rename_candidates.is_empty() {
             candidate = Some((rename_candidates, "rename"));
         }
@@ -1213,7 +1275,7 @@ fn match_containers(
             attributes.insert("ambiguous".to_string(), Value::Bool(true));
         }
         let mut evidence: Vec<String> = evidence.into_iter().map(str::to_string).collect();
-        if stage == "rename" {
+        if stage == "rename" || stage == "move" {
             push_once(&mut evidence, "similar_children");
         }
         if rename_explained_by_symbol {
@@ -1328,6 +1390,7 @@ fn build_container_change(
         file: container.file.clone(),
         qualified_name: container.qualified_name.clone(),
         range: container.range,
+        branch: None,
     };
     // Added containers exist only on the new side; removed containers only on
     // the old side. Alterations have both.
@@ -1380,6 +1443,10 @@ fn sort_container_changes(changes: &mut [ContainerChange]) {
     });
 }
 
+fn branch_leaf(branch: Option<&str>) -> Option<&str> {
+    branch.map(|branch| branch.rsplit(" > ").next().unwrap_or(branch))
+}
+
 fn choose_candidate(
     old_sym: &Symbol,
     new: &[Symbol],
@@ -1393,6 +1460,7 @@ fn choose_candidate(
         .max_by_key(|idx| {
             let sym = &new[*idx];
             (
+                branch_leaf(sym.branch.as_deref()) == branch_leaf(old_sym.branch.as_deref()),
                 sym.name == old_sym.name,
                 sym.qualified_name == old_sym.qualified_name,
                 sym.parent == old_sym.parent,
@@ -1626,6 +1694,7 @@ fn build_change(
     body_changed: bool,
     name_changed: bool,
     metadata_changed: bool,
+    branch_changed: bool,
     mut evidence: Vec<String>,
     confidence: f64,
     ambiguous: bool,
@@ -1640,6 +1709,9 @@ fn build_change(
     }
     if metadata_changed {
         aspects.push("metadata");
+    }
+    if branch_changed {
+        aspects.push("branch");
     }
     if !aspects.is_empty() {
         attributes.insert(
@@ -1688,6 +1760,16 @@ fn build_change(
         attributes.insert("renamed_from".to_string(), Value::String(old.name.clone()));
     }
 
+    if branch_changed {
+        attributes.insert(
+            "branch".to_string(),
+            json!({
+                "before": old.branch.clone(),
+                "after": new.branch.clone(),
+            }),
+        );
+        push_once(&mut evidence, "branch_changed");
+    }
     let breaking = is_breaking(kind, old, new, sig_changed);
     attributes.insert("breaking".to_string(), Value::Bool(breaking));
     attributes.insert(
@@ -1717,11 +1799,21 @@ fn build_change(
         confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
         evidence,
         attributes,
+        hunks: Vec::new(),
+        hunks_truncated: false,
+        impact: None,
     }
 }
 
 fn is_breaking(kind: ChangeType, old: &Symbol, new: &Symbol, sig_changed: bool) -> bool {
     if !old.is_public && !new.is_public {
+        return false;
+    }
+    // Markdown sections are documentation structure, not a code API. A
+    // heading rename or removal must not raise the code risk level.
+    if Language::from_extension(&new.file) == Some(Language::Markdown)
+        || Language::from_extension(&old.file) == Some(Language::Markdown)
+    {
         return false;
     }
     match kind {
@@ -1773,6 +1865,9 @@ fn added_change(sym: &Symbol) -> Change {
         confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
         evidence,
         attributes,
+        hunks: Vec::new(),
+        hunks_truncated: false,
+        impact: None,
     }
 }
 
@@ -1803,6 +1898,9 @@ fn removed_change(sym: &Symbol) -> Change {
         confidence_bucket: Some(ConfidenceBucket::from_score(confidence)),
         evidence,
         attributes,
+        hunks: Vec::new(),
+        hunks_truncated: false,
+        impact: None,
     }
 }
 
@@ -1811,6 +1909,7 @@ fn location(sym: &Symbol) -> Location {
         file: sym.file.clone(),
         qualified_name: sym.qualified_name.clone(),
         range: sym.range,
+        branch: sym.branch.clone(),
     }
 }
 

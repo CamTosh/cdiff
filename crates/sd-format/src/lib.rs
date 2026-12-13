@@ -76,6 +76,6 @@ mod tests {
         let toon = render(&response, Format::Toon, false).unwrap();
         assert!(toon.contains("changes: []"));
         let text = render(&response, Format::Text, false).unwrap();
-        assert!(text.contains("No semantic changes"));
+        assert!(text.contains("No changed files"));
     }
 }

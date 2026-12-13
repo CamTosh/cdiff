@@ -8,7 +8,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use clap::Parser;
-use sd_core::schema::{DiffRequest, EngineInfo, Options, RequestSource, SCHEMA_VERSION};
+use sd_core::schema::{
+    Detail, DiffRequest, EngineInfo, ImpactMode, Options, RequestSource, SCHEMA_VERSION,
+};
 use sd_engine::{Engine, EngineError};
 use sd_format::{render, Format};
 use serde::Deserialize;
@@ -72,6 +74,14 @@ struct DiffQuery {
     pretty: Option<bool>,
     min_confidence: Option<f64>,
     public_only: Option<bool>,
+    detail: Option<String>,
+    snippets: Option<bool>,
+    snippet_lines: Option<usize>,
+    max_hunks: Option<usize>,
+    impact: Option<String>,
+    impact_sites: Option<usize>,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Response, ApiError> {
@@ -82,18 +92,20 @@ async fn get_diff(query: Result<Query<DiffQuery>, QueryRejection>) -> Result<Res
         ))
     })?;
     let format = parse_format(query.format.as_deref())?;
+    let mut options = Options::default();
+    apply_query_options(&mut options, &query)?;
     let request = DiffRequest {
         source: RequestSource::Git {
-            repo: query.repo.unwrap_or_else(|| ".".to_string()),
-            from: query.from,
-            to: query.to,
-            revspec: query.revspec,
+            repo: query.repo.clone().unwrap_or_else(|| ".".to_string()),
+            from: query.from.clone(),
+            to: query.to.clone(),
+            revspec: query.revspec.clone(),
             staged: query.staged.unwrap_or(false),
-            base: query.base,
+            base: query.base.clone(),
             merge_base: query.merge_base.unwrap_or(false),
-            paths: query.paths,
+            paths: query.paths.clone(),
         },
-        options: options(query.min_confidence, query.public_only),
+        options,
     };
     execute(request, format, query.pretty.unwrap_or(false)).await
 }
@@ -115,12 +127,7 @@ async fn post_diff(
             "Send a JSON body matching request-v1.schema.json.",
         ))
     })?;
-    if let Some(min_confidence) = query.min_confidence {
-        request.options.min_confidence = min_confidence.clamp(0.0, 1.0);
-    }
-    if let Some(public_only) = query.public_only {
-        request.options.public_only = public_only;
-    }
+    apply_query_options(&mut request.options, &query)?;
     execute(request, format, query.pretty.unwrap_or(false)).await
 }
 
@@ -155,15 +162,58 @@ fn parse_format(value: Option<&str>) -> Result<Format, ApiError> {
     })
 }
 
-fn options(min_confidence: Option<f64>, public_only: Option<bool>) -> Options {
-    let mut options = Options::default();
-    if let Some(value) = min_confidence {
+fn apply_query_options(options: &mut Options, query: &DiffQuery) -> Result<(), ApiError> {
+    if let Some(value) = query.min_confidence {
         options.min_confidence = value.clamp(0.0, 1.0);
     }
-    if let Some(value) = public_only {
+    if let Some(value) = query.public_only {
         options.public_only = value;
     }
-    options
+    if let Some(value) = query.detail.as_deref() {
+        options.detail = match value {
+            "manifest" => Detail::Manifest,
+            "summary" => Detail::Summary,
+            "full" => Detail::Full,
+            other => {
+                return Err(ApiError(EngineError::invalid(
+                    format!("invalid detail `{other}`"),
+                    "Use detail=manifest, detail=summary or detail=full.",
+                )))
+            }
+        };
+    }
+    if let Some(value) = query.snippets {
+        options.snippets = value;
+    }
+    if let Some(value) = query.snippet_lines {
+        options.snippet_lines = value;
+    }
+    if let Some(value) = query.max_hunks {
+        options.max_hunks = value;
+    }
+    if let Some(value) = query.impact.as_deref() {
+        options.impact = match value {
+            "off" => ImpactMode::Off,
+            "changed" => ImpactMode::Changed,
+            "repo" => ImpactMode::Repo,
+            other => {
+                return Err(ApiError(EngineError::invalid(
+                    format!("invalid impact `{other}`"),
+                    "Use impact=off, impact=changed or impact=repo.",
+                )))
+            }
+        };
+    }
+    if let Some(value) = query.impact_sites {
+        options.impact_sites = value;
+    }
+    if let Some(value) = query.offset {
+        options.offset = value;
+    }
+    if let Some(value) = query.limit {
+        options.limit = value;
+    }
+    Ok(())
 }
 
 struct ApiError(EngineError);

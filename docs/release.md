@@ -16,6 +16,15 @@ git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
+Assets are named `<bin>-<target>.tar.gz` (for example
+`cdiff-aarch64-apple-darwin.tar.gz`). `scripts/install.sh` downloads those exact
+names from the latest or a pinned release, so keep the naming stable:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CamTosh/cdiff/main/scripts/install.sh | sh
+VERSION=v0.1.0 ./scripts/install.sh --bin all
+```
+
 The `Release` workflow builds binaries and publishes the crates in dependency
 order. The publish job skips safely if the secret is absent.
 

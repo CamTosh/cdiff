@@ -5,7 +5,44 @@ use serde_json::Value;
 
 use crate::model::{ContainerKind, Language, SourceRange, SymbolKind};
 
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
+
+/// How much of the semantic detail the caller asked for.
+///
+/// `Manifest` is a cheap, parse-free file listing. `Summary` runs the
+/// semantic matcher but omits snippets and impact sites. `Full` is the default.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Detail {
+    Manifest,
+    Summary,
+    #[default]
+    Full,
+}
+
+impl Detail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Detail::Manifest => "manifest",
+            Detail::Summary => "summary",
+            Detail::Full => "full",
+        }
+    }
+}
+
+/// Where impact/reference checks look for remaining references.
+///
+/// `Repo` searches the whole compared tree with `git grep` (or the provided
+/// inline sources); `Changed` searches only the changed files; `Off` skips the
+/// check and reports `not_checked`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ImpactMode {
+    Off,
+    Changed,
+    #[default]
+    Repo,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct DiffRequest {
@@ -81,6 +118,26 @@ pub struct Options {
     pub exclude: Vec<String>,
     pub public_only: bool,
     pub max_file_bytes: usize,
+    /// Response detail level. `Manifest` does not parse and never reports
+    /// semantic changes.
+    pub detail: Detail,
+    /// Attach changed-line snippets to each change.
+    pub snippets: bool,
+    /// Maximum changed lines shown per side of one hunk.
+    pub snippet_lines: usize,
+    /// Maximum hunks attached to one change.
+    pub max_hunks: usize,
+    /// Where to look for references that were not updated.
+    pub impact: ImpactMode,
+    /// Maximum reference sites reported per change.
+    pub impact_sites: usize,
+    /// Zero-based offset into `changes` and `container_changes`.
+    pub offset: usize,
+    /// Page size for `changes` and `container_changes`. `0` means unlimited.
+    pub limit: usize,
+    /// Maximum number of skipped files listed in `coverage` (the count is
+    /// always exact; this only bounds the list).
+    pub max_skipped_files: usize,
 }
 
 impl Default for Options {
@@ -94,6 +151,15 @@ impl Default for Options {
             exclude: Vec::new(),
             public_only: false,
             max_file_bytes: 2 * 1024 * 1024,
+            detail: Detail::Full,
+            snippets: true,
+            snippet_lines: 4,
+            max_hunks: 8,
+            impact: ImpactMode::Repo,
+            impact_sites: 3,
+            offset: 0,
+            limit: 100,
+            max_skipped_files: 50,
         }
     }
 }
@@ -104,6 +170,8 @@ pub struct DiffResponse {
     pub engine: EngineInfo,
     pub language: String,
     pub mode: EffectiveMode,
+    /// How much detail this response contains.
+    pub detail: Detail,
     pub changes: Vec<Change>,
     pub container_changes: Vec<ContainerChange>,
     pub file_changes: Vec<FileChange>,
@@ -115,13 +183,21 @@ pub struct DiffResponse {
     pub risk: Risk,
     pub stats: Stats,
     pub warnings: Vec<Warning>,
+    /// Exact accounting of which changed files were parsed and which were not.
+    pub coverage: Coverage,
+    /// Present when `changes` or `container_changes` were paged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pagination: Option<Pagination>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct EngineInfo {
     pub name: String,
     pub version: String,
+    /// Tree-sitter grammar versions, for reproducibility.
     pub grammars: BTreeMap<String, String>,
+    /// Non-tree-sitter document extractors.
+    pub documents: Vec<String>,
 }
 
 impl EngineInfo {
@@ -146,6 +222,12 @@ impl EngineInfo {
             name: "cdiff".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             grammars,
+            documents: vec![
+                "json".to_string(),
+                "yaml".to_string(),
+                "sql".to_string(),
+                "markdown".to_string(),
+            ],
         }
     }
 }
@@ -164,6 +246,229 @@ pub struct Change {
     pub confidence_bucket: Option<ConfidenceBucket>,
     pub evidence: Vec<String>,
     pub attributes: BTreeMap<String, Value>,
+    /// Changed line ranges and capped `-`/`+` snippets, clipped to this
+    /// change's symbol range. Empty when nothing inside the symbol changed or
+    /// when snippets were disabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hunks: Vec<ChangeHunk>,
+    /// True when more hunks overlapped the symbol than `max_hunks` allowed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hunks_truncated: bool,
+    /// Remaining references found outside this change. Only present when a
+    /// reference check was meaningful (rename, removal, signature change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<Impact>,
+}
+
+/// One contiguous changed-line hunk inside a change.
+///
+/// `removed` and `added` are the changed lines without `-`/`+` prefixes;
+/// `truncated` says the snippet was clipped by `snippet_lines` or the byte
+/// cap. Line ranges always describe the full hunk, even when the snippet is
+/// clipped.
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangeHunk {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old: Option<LineRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new: Option<LineRange>,
+    pub removed: Vec<String>,
+    pub added: Vec<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub struct LineRange {
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+impl LineRange {
+    pub fn new(start_line: u32, end_line: u32) -> Self {
+        Self {
+            start_line,
+            end_line: end_line.max(start_line),
+        }
+    }
+
+    pub fn overlaps(&self, other: &SourceRange) -> bool {
+        self.start_line <= other.end_line && self.end_line >= other.start_line
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactKind {
+    /// A rename or removal: the old name should no longer appear.
+    StaleReferences,
+    /// A signature change: these call sites may need updating.
+    CallSites,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactStatus {
+    ReferencesFound,
+    NoReferencesFound,
+    NotChecked,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Impact {
+    pub kind: ImpactKind,
+    pub status: ImpactStatus,
+    /// How the search was performed. Always `text_scan` today; the field is
+    /// stable so a future indexed search does not change the contract.
+    pub method: &'static str,
+    /// The searched tree, for example `repo:worktree` or `inline:new`.
+    pub scope: String,
+    pub references: usize,
+    pub sites: Vec<ImpactSite>,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImpactSite {
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    pub excerpt: String,
+}
+
+/// Exact parsed/unparsed accounting for one response.
+///
+/// This is deliberately separate from `stats`: `stats` describes the semantic
+/// work, `coverage` describes what the semantic work could see. A caller must
+/// be able to prove that "no changes" does not mean "nothing was read".
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Coverage {
+    /// Every changed file git reported (before path filters, after scope
+    /// exclusions).
+    pub files_seen: usize,
+    /// Files with a supported language that parsed on both readable sides.
+    pub files_parsed: usize,
+    /// Files that were seen but produced no semantic parse. Always
+    /// `files_seen - files_parsed`; kept explicit for callers.
+    pub files_skipped: usize,
+    /// Parsed files with syntax errors. These are parsed (reported with
+    /// reduced confidence), not skipped.
+    pub files_degraded: usize,
+    /// Bounded list of skipped files, each with a machine-readable reason.
+    pub skipped: Vec<SkippedFile>,
+    /// True when `skipped` was clipped by `max_skipped_files`.
+    pub skipped_truncated: bool,
+    /// Path filters applied to the diff.
+    pub scope: Vec<String>,
+    /// Changed files that the path scope excluded. Non-zero means the caller
+    /// deliberately narrowed the diff; it does not mean nothing else changed.
+    pub excluded_files: usize,
+    /// Bounded list of the paths counted by `excluded_files`.
+    pub excluded: Vec<String>,
+    /// True when `excluded` was clipped.
+    pub excluded_truncated: bool,
+    /// True for a `--stat` response: nothing was parsed.
+    pub manifest_only: bool,
+    /// Where impact/reference checks looked, and how much they covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact_scan: Option<ImpactScan>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImpactScan {
+    pub scope: String,
+    pub files_scanned: usize,
+    pub truncated: bool,
+}
+
+impl Coverage {
+    pub fn skipped(mut self, file: SkippedFile) -> Self {
+        self.files_skipped += 1;
+        self.skipped.push(file);
+        self
+    }
+
+    /// Clip the skipped list and keep the counts exact.
+    pub fn clip(mut self, max: usize) -> Self {
+        if self.skipped.len() > max {
+            self.skipped.truncate(max);
+            self.skipped_truncated = true;
+        }
+        self.files_skipped = self.files_seen.saturating_sub(self.files_parsed);
+        self
+    }
+
+    pub fn has_unparsed_changes(&self) -> bool {
+        self.files_skipped > 0 || self.excluded_files > 0
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SkippedFile {
+    pub path: String,
+    pub reason: SkipReason,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    UnsupportedLanguage,
+    NonUtf8,
+    TooLarge,
+    ReadError,
+    NotRegularFile,
+    /// `--stat` did not parse the file by design.
+    ManifestOnly,
+}
+
+impl SkipReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkipReason::UnsupportedLanguage => "unsupported_language",
+            SkipReason::NonUtf8 => "non_utf8",
+            SkipReason::TooLarge => "too_large",
+            SkipReason::ReadError => "read_error",
+            SkipReason::NotRegularFile => "not_regular_file",
+            SkipReason::ManifestOnly => "manifest_only",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PageInfo {
+    pub offset: usize,
+    /// Effective page size after applying the default. `0` means unlimited.
+    pub limit: usize,
+    pub total: usize,
+    pub returned: usize,
+    pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Pagination {
+    pub changes: PageInfo,
+    pub container_changes: PageInfo,
+    /// File rows (`file_changes`) can be paged independently of symbols.
+    pub files: PageInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+impl PageInfo {
+    pub fn page(total: usize, offset: usize, limit: usize, returned: usize) -> Self {
+        let has_more = limit > 0 && offset.saturating_add(returned) < total;
+        Self {
+            offset,
+            limit,
+            total,
+            returned,
+            has_more,
+            next_offset: has_more.then_some(offset.saturating_add(returned)),
+        }
+    }
 }
 
 /// A structural change to a container: a Rust `impl`/`trait` block, a
@@ -233,6 +538,9 @@ pub struct Location {
     pub file: String,
     pub qualified_name: String,
     pub range: SourceRange,
+    /// Preprocessor branch path when the declaration is conditional.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -243,6 +551,11 @@ pub struct FileChange {
     pub new_path: Option<String>,
     pub confidence: f64,
     pub attributes: BTreeMap<String, Value>,
+    /// Per-file line counts, present for manifest (`--stat`) entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insertions: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -252,6 +565,8 @@ pub enum FileChangeType {
     Remove,
     Rename,
     Move,
+    /// Present in manifest (`--stat`) responses for every modified file.
+    Modify,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -400,6 +715,17 @@ pub struct Stats {
     pub diff_hunks: usize,
     pub semantic_changes: usize,
     pub container_changes: usize,
+    /// Number of `file_changes` rows (add/remove/rename/move/modify).
+    pub file_changes: usize,
+    /// Changed files that produced a semantic parse. Compare with
+    /// `files_changed` and `coverage.files_skipped`.
+    pub files_parsed: usize,
+    /// Changed files that produced no semantic parse.
+    pub files_skipped: usize,
+    /// Added/removed lines across all changed files, when the transport can
+    /// report them cheaply (`--stat` and git ranges).
+    pub insertions: usize,
+    pub deletions: usize,
     pub latency_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timings: Option<Timings>,
@@ -415,6 +741,11 @@ pub struct Timings {
     pub parse_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact_ms: Option<f64>,
+    /// Time spent computing hunks/snippets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_ms: Option<f64>,
 }
@@ -460,19 +791,32 @@ impl DiffResponse {
         warnings: Vec<Warning>,
     ) -> Self {
         stats.container_changes = container_changes.len();
+        stats.semantic_changes = changes.len();
+        stats.file_changes = file_changes.len();
+        let coverage = Coverage::default();
         let summary = build_summary(
             changes.len(),
             container_changes.len(),
+            stats.file_changes,
             stats.files_changed,
             stats.lines_changed,
+            &coverage,
         );
         let counts = ChangeCounts::from_changes(&changes).with_containers(&container_changes);
-        let risk = Risk::assess(&counts, &changes, &container_changes, &warnings);
+        let mut risk = Risk::assess(&counts, &changes, &container_changes, &warnings);
+        if stats.file_changes > 0 {
+            risk.reasons
+                .retain(|reason| reason != "no_semantic_changes");
+            if risk.reasons.is_empty() {
+                risk.reasons.push("no_high_risk_evidence".to_string());
+            }
+        }
         Self {
             schema_version: SCHEMA_VERSION.to_string(),
             engine: EngineInfo::current(),
             language: language.as_str().to_string(),
             mode,
+            detail: Detail::Full,
             changes,
             container_changes,
             file_changes,
@@ -483,16 +827,106 @@ impl DiffResponse {
             risk,
             stats,
             warnings,
+            coverage,
+            pagination: None,
         }
+    }
+
+    /// Record exact coverage, then refresh the summary and risk reasons so a
+    /// skipped file can never look like "nothing changed".
+    pub fn with_coverage(mut self, coverage: Coverage) -> Self {
+        self.coverage = coverage;
+        self.stats.files_parsed = self.coverage.files_parsed;
+        self.stats.files_skipped = self.coverage.files_skipped;
+        if self.coverage.files_seen > 0 {
+            self.stats.files_changed = self.coverage.files_seen;
+        }
+        self.summary = build_summary(
+            self.stats.semantic_changes.max(self.changes.len()),
+            self.stats
+                .container_changes
+                .max(self.container_changes.len()),
+            self.stats.file_changes.max(self.file_changes.len()),
+            self.stats.files_changed,
+            self.stats.lines_changed,
+            &self.coverage,
+        );
+        if self.coverage.files_skipped > 0 {
+            self.risk
+                .reasons
+                .retain(|reason| reason != "no_semantic_changes");
+            self.risk.reasons.push("unparsed_changed_files".to_string());
+            if self.risk.level == RiskLevel::Low {
+                self.risk.level = RiskLevel::Medium;
+            }
+        }
+        if self.coverage.excluded_files > 0 {
+            self.risk
+                .reasons
+                .push("path_scope_excluded_files".to_string());
+            if self.risk.level == RiskLevel::Low {
+                self.risk.level = RiskLevel::Medium;
+            }
+        }
+        self.risk.reasons.sort();
+        self.risk.reasons.dedup();
+        self
+    }
+
+    /// Record a manifest-only response. Nothing was parsed, so no semantic
+    /// claim may be made.
+    pub fn as_manifest(mut self, coverage: Coverage) -> Self {
+        self.detail = Detail::Manifest;
+        self.coverage = coverage;
+        self.coverage.manifest_only = true;
+        self.stats.files_parsed = 0;
+        self.stats.files_skipped = self.coverage.files_seen;
+        self.summary = build_summary(
+            0,
+            0,
+            self.file_changes.len(),
+            self.stats.files_changed,
+            self.stats.lines_changed,
+            &self.coverage,
+        );
+        self.risk
+            .reasons
+            .retain(|reason| reason != "no_semantic_changes" && reason != "no_high_risk_evidence");
+        self.risk
+            .reasons
+            .push("manifest_only_no_semantic_analysis".to_string());
+        if self.coverage.files_seen > 0 && self.risk.level == RiskLevel::Low {
+            self.risk.level = RiskLevel::Medium;
+        }
+        self.risk.reasons.sort();
+        self.risk.reasons.dedup();
+        self
     }
 }
 
 pub fn build_summary(
     semantic_changes: usize,
     container_changes: usize,
+    file_changes: usize,
     files_changed: usize,
     lines_changed: usize,
+    coverage: &Coverage,
 ) -> String {
+    if files_changed == 0
+        && coverage.files_seen == 0
+        && semantic_changes == 0
+        && container_changes == 0
+        && file_changes == 0
+    {
+        return "No changed files".to_string();
+    }
+    if coverage.manifest_only {
+        return format!(
+            "Manifest only: {} changed, {}; nothing parsed, no semantic claims",
+            files_label(files_changed),
+            lines_label(lines_changed),
+        );
+    }
     let mut parts = Vec::new();
     if semantic_changes > 0 {
         parts.push(if semantic_changes == 1 {
@@ -508,19 +942,67 @@ pub fn build_summary(
             format!("{container_changes} container changes")
         });
     }
-    if parts.is_empty() {
-        return format!(
-            "No semantic changes across {} ({} lines changed)",
-            files_label(files_changed),
-            lines_changed
-        );
+    if file_changes > 0 {
+        parts.push(if file_changes == 1 {
+            "1 file change".to_string()
+        } else {
+            format!("{file_changes} file changes")
+        });
     }
-    format!(
-        "{} across {} ({} lines changed)",
+    if parts.is_empty() {
+        let mut text = if coverage.files_parsed == 0 && files_changed > 0 {
+            format!(
+                "No semantic claim: 0 of {} parsed; coverage is insufficient",
+                files_label(files_changed)
+            )
+        } else {
+            format!(
+                "No semantic changes found in {} parsed",
+                files_label(coverage.files_parsed)
+            )
+        };
+        if coverage.files_skipped > 0 && !coverage.manifest_only {
+            text.push_str(&format!(
+                "; {} unparsed and not analyzed (see coverage)",
+                files_label(coverage.files_skipped)
+            ));
+        }
+        text.push_str(&format!(" ({} changed)", lines_label(lines_changed)));
+        if coverage.excluded_files > 0 {
+            text.push_str(&format!(
+                "; {} outside the path scope",
+                files_label(coverage.excluded_files)
+            ));
+        }
+        return text;
+    }
+    let mut text = format!(
+        "{} across {} ({} changed)",
         parts.join(", "),
         files_label(files_changed),
-        lines_changed
-    )
+        lines_label(lines_changed)
+    );
+    if coverage.files_skipped > 0 {
+        text.push_str(&format!(
+            "; {} unparsed (see coverage)",
+            files_label(coverage.files_skipped)
+        ));
+    }
+    if coverage.excluded_files > 0 {
+        text.push_str(&format!(
+            "; {} outside the path scope",
+            files_label(coverage.excluded_files)
+        ));
+    }
+    text
+}
+
+fn lines_label(lines: usize) -> String {
+    if lines == 1 {
+        "1 line".to_string()
+    } else {
+        format!("{lines} lines")
+    }
 }
 
 fn files_label(files: usize) -> String {

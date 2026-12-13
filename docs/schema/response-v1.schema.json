@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cdiff.dev/schema/response-v1.schema.json",
   "title": "cdiff response v1",
-  "description": "Response returned by `cdiff rpc` and POST /v1/diff. Schema 1.1 adds `container_changes`, `counts.containers` and `stats.container_changes`; minor versions are additive.",
+  "description": "Response returned by `cdiff rpc`, `cdiff`, and POST /v1/diff. Schema 1.2 adds detail, coverage, hunks/snippets, impact checks, pagination and document formats, C/C++ macros/branches and import dependencies; minor versions are additive.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,6 +10,7 @@
     "engine",
     "language",
     "mode",
+    "detail",
     "changes",
     "container_changes",
     "file_changes",
@@ -18,7 +19,8 @@
     "stats",
     "warnings",
     "counts",
-    "risk"
+    "risk",
+    "coverage"
   ],
   "properties": {
     "schema_version": {
@@ -46,9 +48,14 @@
         "swift",
         "ruby",
         "bash",
-        "mixed"
+        "json",
+        "yaml",
+        "sql",
+        "markdown",
+        "mixed",
+        "unknown"
       ],
-      "description": "Language of the comparison, or `mixed` for a multi-language repository."
+      "description": "Language of the comparison, `mixed` for a multi-language repository, or `unknown` when a manifest has no supported files."
     },
     "mode": {
       "enum": [
@@ -83,7 +90,7 @@
       "items": {
         "$ref": "#/$defs/dependencyChange"
       },
-      "description": "Imports added or removed. Path-only updates caused by a file move are suppressed."
+      "description": "File-level import/include specifiers added or removed, with the file path. Specifiers are not resolved packages."
     },
     "summary": {
       "type": "string",
@@ -108,6 +115,20 @@
     },
     "risk": {
       "$ref": "#/$defs/risk"
+    },
+    "detail": {
+      "enum": [
+        "manifest",
+        "summary",
+        "full"
+      ],
+      "description": "How much detail the response contains. manifest responses did not parse anything."
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "pagination": {
+      "$ref": "#/$defs/pagination"
     }
   },
   "$defs": {
@@ -117,7 +138,8 @@
       "required": [
         "name",
         "version",
-        "grammars"
+        "grammars",
+        "documents"
       ],
       "properties": {
         "name": {
@@ -133,6 +155,13 @@
             "type": "string"
           },
           "description": "Grammar name to version, for reproducibility."
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Non-tree-sitter document extractors (json, yaml, sql, markdown)."
         }
       }
     },
@@ -176,7 +205,8 @@
             "const",
             "var",
             "module",
-            "field"
+            "field",
+            "macro"
           ]
         },
         "name": {
@@ -227,6 +257,20 @@
           "type": "object",
           "additionalProperties": true,
           "description": "Type-specific details. Known keys include aspects, breaking, renamed_from, signature, metadata and moved_with_file."
+        },
+        "hunks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/changeHunk"
+          },
+          "description": "Changed-line hunks clipped to this change's symbol range."
+        },
+        "hunks_truncated": {
+          "type": "boolean",
+          "description": "True when more hunks overlapped than max_hunks allowed."
+        },
+        "impact": {
+          "$ref": "#/$defs/impact"
         }
       }
     },
@@ -335,6 +379,10 @@
         },
         "range": {
           "$ref": "#/$defs/range"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Preprocessor branch path when the declaration is conditional."
         }
       }
     },
@@ -382,7 +430,8 @@
             "add",
             "remove",
             "rename",
-            "move"
+            "move",
+            "modify"
           ]
         },
         "old_path": {
@@ -413,6 +462,16 @@
         "attributes": {
           "type": "object",
           "additionalProperties": true
+        },
+        "insertions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Present on manifest entries."
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Present on manifest entries."
         }
       }
     },
@@ -451,7 +510,12 @@
         "diff_hunks",
         "semantic_changes",
         "container_changes",
-        "latency_ms"
+        "latency_ms",
+        "files_parsed",
+        "files_skipped",
+        "insertions",
+        "deletions",
+        "file_changes"
       ],
       "properties": {
         "files_changed": {
@@ -496,6 +560,14 @@
             "render_ms": {
               "type": "number",
               "minimum": 0
+            },
+            "impact_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "detail_ms": {
+              "type": "number",
+              "minimum": 0
             }
           }
         },
@@ -516,6 +588,29 @@
           "type": "integer",
           "minimum": 0,
           "description": "len(container_changes)."
+        },
+        "files_parsed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Changed files that produced a semantic parse."
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Changed files with no semantic parse; always files_changed - files_parsed."
+        },
+        "insertions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deletions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file_changes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "len(file_changes) rows."
         }
       }
     },
@@ -611,6 +706,325 @@
         }
       },
       "description": "Conservative risk assessment derived from breaking changes, parse quality and ambiguous/low-confidence matches."
+    },
+    "lineRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_line",
+        "end_line"
+      ],
+      "properties": {
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "changeHunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "removed",
+        "added",
+        "truncated"
+      ],
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lineRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lineRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed lines on the old side, without a leading minus."
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed lines on the new side, without a leading plus."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Snippet clipped by snippet_lines or the per-line character cap."
+        }
+      }
+    },
+    "impactSite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "excerpt"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "excerpt": {
+          "type": "string"
+        }
+      }
+    },
+    "impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "method",
+        "scope",
+        "references",
+        "sites",
+        "truncated"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "stale_references",
+            "call_sites"
+          ]
+        },
+        "status": {
+          "enum": [
+            "references_found",
+            "no_references_found",
+            "not_checked"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "description": "text_scan today; stable so an indexed search can be added."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Searched tree, for example repo:worktree or inline:new."
+        },
+        "references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/impactSite"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "skippedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "unsupported_language",
+            "non_utf8",
+            "too_large",
+            "read_error",
+            "not_regular_file",
+            "manifest_only"
+          ]
+        }
+      }
+    },
+    "impactScan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "files_scanned",
+        "truncated"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files_seen",
+        "files_parsed",
+        "files_skipped",
+        "files_degraded",
+        "skipped",
+        "skipped_truncated",
+        "scope",
+        "excluded_files",
+        "excluded",
+        "excluded_truncated",
+        "manifest_only"
+      ],
+      "properties": {
+        "files_seen": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_parsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_degraded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Parsed files with syntax errors; counted as parsed, not skipped."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skippedFile"
+          }
+        },
+        "skipped_truncated": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excluded_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "manifest_only": {
+          "type": "boolean"
+        },
+        "impact_scan": {
+          "$ref": "#/$defs/impactScan"
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bounded list of changed paths removed by the path scope."
+        },
+        "excluded_truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "pageInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "limit",
+        "total",
+        "returned",
+        "has_more"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "pagination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changes",
+        "container_changes",
+        "files"
+      ],
+      "properties": {
+        "changes": {
+          "$ref": "#/$defs/pageInfo"
+        },
+        "container_changes": {
+          "$ref": "#/$defs/pageInfo"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "files": {
+          "$ref": "#/$defs/pageInfo"
+        }
+      }
     }
   }
 }

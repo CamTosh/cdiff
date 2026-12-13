@@ -310,12 +310,42 @@ fn extract_module_assignment(statement: Node<'_>, source: &str, file: &str) -> O
     if name.is_empty() {
         return None;
     }
+    let annotation = assignment.child_by_field_name("type");
+    let right = assignment.child_by_field_name("right");
+    // Legacy assignment-style alias: `Alias = Original`,
+    // `Alias = package.Original`, `Alias = list[int]`. ALL_CAPS names stay
+    // constants, and calls/literals stay values.
+    if !is_constant_name(&name)
+        && right
+            .map(|right| is_type_expression(right, source))
+            .unwrap_or(false)
+    {
+        let body_tokens = collect_tokens(right.unwrap(), source, &TokenOptions::NONE);
+        return Some(make_symbol(SymbolParts {
+            kind: SymbolKind::TypeAlias,
+            name: name.clone(),
+            qualified_name: qualify(None, &name),
+            parent: None,
+            file: file.to_string(),
+            range: range(statement),
+            signature_text: format!(
+                "{name} = {}",
+                right
+                    .map(|right| normalized_text(right, source))
+                    .unwrap_or_default()
+            ),
+            signature_tokens: Vec::new(),
+            body_tokens,
+            is_public: is_public_python(statement, &name),
+            metadata: SymbolMetadata::default(),
+            container: None,
+        }));
+    }
     let kind = if is_constant_name(&name) {
         SymbolKind::Const
     } else {
         SymbolKind::Var
     };
-    let annotation = assignment.child_by_field_name("type");
     let annotation_tokens = annotation
         .map(|node| collect_tokens(node, source, &TokenOptions::NONE))
         .unwrap_or_default();
@@ -351,6 +381,24 @@ fn extract_module_assignment(statement: Node<'_>, source: &str, file: &str) -> O
         metadata: SymbolMetadata::default(),
         container: None,
     }))
+}
+
+/// A name/attribute/subscript expression that can denote a type. This is the
+/// RHS shape used by legacy `Alias = Original` declarations.
+fn is_type_expression(node: Node<'_>, source: &str) -> bool {
+    match node.kind() {
+        "identifier" => !matches!(node_text(node, source).as_str(), "True" | "False" | "None"),
+        "attribute" => node
+            .child_by_field_name("object")
+            .map(|object| is_type_expression(object, source))
+            .unwrap_or(false),
+        "subscript" => node
+            .child_by_field_name("value")
+            .map(|value| is_type_expression(value, source))
+            .unwrap_or(false),
+        "generic_type" => true,
+        _ => false,
+    }
 }
 
 /// PEP 8 constant name: at least one letter, every cased letter uppercase;

@@ -17,7 +17,7 @@ sd-cli/sd-http/sd-mcp ─> sd-format ─> sd-core
 | Crate | Responsibility | Must not contain |
 |---|---|---|
 | `sd-core` | Symbol model, normalization, matching, classification, request/response schema | Git access, CLI parsing, HTTP, MCP |
-| `sd-lang` | Tree-sitter adapters for TS/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash | Git access, transport |
+| `sd-lang` | Tree-sitter adapters for TS/TSX, JavaScript, Python, Go, Rust, PHP, C, C++, Zig, Java, C#, Swift, Ruby and Bash, plus document extractors for JSON, YAML, Markdown and SQL | Git access, transport |
 | `sd-git` | Git connection: raw diff, `cat-file --batch`, worktree/index reads, commit metadata | Parsing, matching, output formatting |
 | `sd-engine` | Shared orchestration: resolve `DiffRequest`, parse, match, stats, commit | CLI arguments, HTTP, MCP, TOON/JSON rendering |
 | `sd-format` | JSON, TOON and text renderers | Git, parsing, matching |
@@ -27,6 +27,12 @@ sd-cli/sd-http/sd-mcp ─> sd-format ─> sd-core
 
 `sd-engine` is the only orchestrator. Frontends translate their transport into a
 `DiffRequest` and render the resulting `DiffResponse`.
+
+After matching, the engine attaches detail while the sources are still
+available: changed-line hunks (`sd-core::detail`), exact parsed/skipped
+coverage, and textual reference checks (`sd-core::impact` over `sd-git`'s
+`git grep`). Pagination is applied last, so every page carries its own snippets
+and the response totals stay exact.
 
 ## Request flow
 
@@ -65,7 +71,11 @@ stdout / HTTP body / MCP content
 | Revision range | `cdiff A..B` | `revspec=A..B` | `diff_range` |
 | PR merge base | `cdiff A...B` | `revspec=A...B` | `diff_range` + `merge_base` |
 | Inline files | `--old/--new` | `POST /v1/diff` body | `diff_files` |
-| Path filters | `-- path` | repeated `path` | `paths` array |
+| Path filters / scope | `-- path`, `--scope` | repeated `path` | `paths` array |
+| Manifest (`--stat`) | `--stat` | `detail=manifest` | `diff_manifest` |
+| Reference checks | `--impact off\|changed\|repo` | `impact=...` | `impact` |
+| Paging | `--limit`, `--offset` | `limit`, `offset` | `limit`, `offset` |
+| Snippets | `--snippet-lines`, `--max-hunks` | same snake_case | same snake_case |
 | JSON | default | `format=json` | `format:"json"` |
 | TOON | `--format toon` | `format=toon` | default |
 | Text | `--format text` | `format=text` | `format:"text"` |
@@ -97,7 +107,7 @@ through the container layer. Classes and structs remain ordinary symbols.
 
 ## Extraction adapters
 
-Every language is a `LanguageAdapter` in `sd-lang`, and the registry in
+Every code language is a `LanguageAdapter` in `sd-lang`, and the registry in
 `crates/sd-lang/src/adapters/mod.rs` contains exactly one adapter per
 `Language::ALL` variant:
 
@@ -185,7 +195,7 @@ MCP returns the same message as an `isError: true` tool result.
    calls `Engine::execute`.
 7. A new output format should be added to `sd-format`, not to a frontend.
 8. A new language should be added to `sd-lang`, not to the matcher or frontends.
-9. Every language has exactly one `LanguageAdapter`; a new language is a new
+9. Every code language has exactly one `LanguageAdapter`; a new code language is a new
    adapter module plus a registry entry, not an `if` in another language's code.
 10. Extraction coverage is tracked in [capability-matrix.md](capability-matrix.md)
     and in the adapter `capabilities()` table; do not claim equal semantic
