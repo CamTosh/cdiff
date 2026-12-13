@@ -245,7 +245,7 @@ change is missing, fix the extractor; do not weaken the expectation.
 Update the deliberate counts in:
 
 - [`crates/sd-lang/tests/fixtures.rs`](../crates/sd-lang/tests/fixtures.rs)
-  (`30` cases, `15` languages);
+  (`42` cases, `15` languages);
 - [`fixtures/languages/README.md`](../fixtures/languages/README.md).
 
 ## 10. Add matrix cases
@@ -297,6 +297,7 @@ are measured locally and published in the README.
 Update:
 
 - [`README.md`](../README.md) language table and supported-language sentence;
+- [`docs/capability-matrix.md`](capability-matrix.md) status rows;
 - [`docs/architecture.md`](architecture.md) adapter row;
 - [`docs/design.md`](design.md) language/adapter notes;
 - [`CHANGELOG.md`](../CHANGELOG.md);

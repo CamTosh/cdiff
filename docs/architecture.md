@@ -120,3 +120,5 @@ MCP returns the same message as an `isError: true` tool result.
    calls `Engine::execute`.
 7. A new output format should be added to `sd-format`, not to a frontend.
 8. A new language should be added to `sd-lang`, not to the matcher or frontends.
+9. Extraction coverage is tracked in [capability-matrix.md](capability-matrix.md);
+   do not claim equal semantic maturity across languages.

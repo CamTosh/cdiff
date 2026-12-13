@@ -89,6 +89,9 @@ parser or a regex-based fallback.
 `0.95` score means "strong structural evidence under the current rules", not
 "95% chance this is correct".
 
+Per-language extraction support, partials and known gaps are in
+[docs/capability-matrix.md](docs/capability-matrix.md).
+
 To add a new language, follow [docs/adding-a-language.md](docs/adding-a-language.md). It lists every code, schema, fixture, test, benchmark and documentation step.
 
 ## Quick start
@@ -195,7 +198,7 @@ the compact projection, not only TOON syntax. See [docs/toon-v1.md](docs/toon-v1
 
 ### Real fixture benchmark
 
-The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 30 real
+The corpus in [`fixtures/languages`](fixtures/languages) ([format docs](fixtures/languages/README.md)) contains 42 real
 old/new cases: a service refactor and a comment/formatting variant for every
 language mode. The service case exercises rename, signature modification,
 addition and removal in one realistic file.
@@ -228,7 +231,7 @@ python3 bench/language_bench.py --check # synthetic one-rename smoke check
 
 ### Correctness
 
-- 63 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 30-case real fixture corpus, formatting-only no-op, cross-file moves, class/type
+- 65 tests, including an 8-test × 15-language-mode matrix (120 language cases), a 42-case real fixture corpus, formatting-only no-op, field/property renames, cross-file moves, class/type
   renames, rename propagation and local variable renames;
 - `cargo clippy --workspace --all-targets -- -D warnings` clean;
 - dependency boundaries checked by `scripts/check-boundaries.sh`;
