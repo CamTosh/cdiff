@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.2 — 2026-12-14
+
+Patch release. `schema_version` remains `1.4`.
+
+### Fixed
+
+- **a moved symbol is reported once.** When several removed files held
+  equivalent copies of the same declaration and one copy moved into a new file,
+  the matcher paired one copy as a `move` and reported the others as `remove`,
+  so the same symbol appeared in both counts and `aggregates.changes` overstated
+  the change set. Cross-file same-name pairs now require body evidence or a
+  corroborating sibling move, a copy no longer consumes a surviving same-file
+  declaration, and equivalent duplicate copies collapse into one `move`. On
+  `157c70b`, `counts` is now `add=3 remove=1 rename=0 moved=2 modify=0`, with
+  `file_changes` unchanged at 3 and the `main` signature change kept on its
+  move row.
+
+### Documentation
+
+- README compares raw-patch, digest and full-view token sizes for five real
+  commits, including the 128k context-window line.
+
 ## 0.3.1 — 2026-12-13
 
 Follow-up to 0.3.0. `schema_version` is `1.4` (additive over 1.3).
