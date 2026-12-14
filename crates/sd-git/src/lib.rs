@@ -651,6 +651,17 @@ pub struct GrepResult {
     pub truncated: bool,
 }
 
+/// Candidate files from a whole-tree search, without materializing matched
+/// lines. Indexed impact reads and lexes these files anyway, so asking git for
+/// paths only avoids formatting every matching line (a single minified or
+/// generated line can otherwise dominate the search).
+#[derive(Clone, Debug, Default)]
+pub struct GrepFiles {
+    pub files: Vec<String>,
+    pub files_scanned: usize,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ReadFiles {
     pub files: Vec<(String, String)>,
@@ -665,6 +676,7 @@ pub struct GrepHit {
 }
 
 const MAX_GREP_HITS: usize = 100_000;
+const MAX_GREP_FILES: usize = 20_000;
 
 impl GitRepo {
     /// Cheap manifest: file list and insertion/deletion counts, no blobs.
@@ -876,6 +888,88 @@ impl GitRepo {
         }
         Ok(GrepResult {
             hits,
+            files_scanned,
+            truncated,
+        })
+    }
+
+    /// Discover the files that contain at least one pattern, without reading
+    /// or formatting their matching lines.
+    ///
+    /// This is the same search as [`GitRepo::grep`] (`-F`, `-I`, worktree
+    /// untracked files included) but uses `git grep -l -z`. Callers that scan
+    /// the returned files themselves get the same candidates at a fraction of
+    /// the cost on trees with very long matching lines.
+    pub fn grep_files(&self, patterns: &[String], side: &GrepSide) -> Result<GrepFiles> {
+        if patterns.is_empty() {
+            return Ok(GrepFiles::default());
+        }
+        let files_scanned = self.count_files(side)?;
+        let rev_prefix = match side {
+            GrepSide::Revision(rev) => Some(format!("{rev}:")),
+            _ => None,
+        };
+        let mut files = std::collections::BTreeSet::new();
+        let mut truncated = false;
+        for batch in patterns.chunks(64) {
+            let mut args: Vec<String> = vec![
+                "grep".to_string(),
+                "-l".to_string(),
+                "-z".to_string(),
+                "-I".to_string(),
+                "-F".to_string(),
+                "--no-color".to_string(),
+            ];
+            if matches!(side, GrepSide::Index) {
+                args.push("--cached".to_string());
+            } else if matches!(side, GrepSide::Worktree) {
+                args.push("--untracked".to_string());
+                args.push("--exclude-standard".to_string());
+            }
+            for pattern in batch {
+                args.push("-e".to_string());
+                args.push(pattern.clone());
+            }
+            if let GrepSide::Revision(rev) = side {
+                args.push(rev.clone());
+            }
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .args(&args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+            if !output.status.success() && output.status.code() != Some(1) {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let first_line = stderr
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("unknown git grep error");
+                bail!("{first_line}");
+            }
+            for token in output.stdout.split(|byte| *byte == 0) {
+                if token.is_empty() {
+                    continue;
+                }
+                let path = String::from_utf8_lossy(token);
+                // `git grep -l <tree-ish>` prefixes paths with `<rev>:`.
+                let path = match &rev_prefix {
+                    Some(prefix) => path.strip_prefix(prefix.as_str()).unwrap_or(&path),
+                    None => &path,
+                };
+                files.insert(path.to_string());
+                if files.len() >= MAX_GREP_FILES {
+                    truncated = true;
+                    break;
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+        Ok(GrepFiles {
+            files: files.into_iter().collect(),
             files_scanned,
             truncated,
         })

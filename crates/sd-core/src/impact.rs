@@ -8,6 +8,8 @@
 //! is the plain `--impact repo` fallback. Callers can price that uncertainty
 //! correctly.
 
+use std::collections::HashMap;
+
 use crate::model::Language;
 use crate::schema::{
     Change, ChangeType, Impact, ImpactKind, ImpactSite, ImpactStatus, Location, ReferenceKind,
@@ -150,6 +152,11 @@ fn attach_impact_with_method(
     indexed: bool,
 ) {
     let scope = scope.into();
+    // Most searched names are plain identifiers. Index the hits once so each
+    // change only visits lines that mention its name instead of rescanning the
+    // whole hit set (which is O(changes * hits) on a large commit). Names that
+    // are not plain identifiers keep the full scan below.
+    let mut hit_index: Option<HashMap<String, Vec<usize>>> = None;
     for change in changes.iter_mut() {
         let Some((name, kind)) = search_name(change) else {
             continue;
@@ -165,16 +172,16 @@ fn attach_impact_with_method(
         let mut code_references = 0usize;
         let mut text_references = 0usize;
         let mut sites: Vec<ImpactSite> = Vec::new();
-        for hit in hits {
+        let mut consider = |hit: &ReferenceHit| {
             if !contains_identifier(&hit.text, &name) {
-                continue;
+                return;
             }
             let same_file = origin_file == Some(hit.file.as_str());
             if !matches_reference(&hit.text, &name, qualifier.as_deref(), same_file) {
-                continue;
+                return;
             }
             if kind == ImpactKind::CallSites && is_declaration_line(declaration, hit) {
-                continue;
+                return;
             }
             references += 1;
             match hit.kind {
@@ -191,6 +198,18 @@ fn attach_impact_with_method(
                     excerpt: excerpt(&hit.text),
                     kind: hit.kind,
                 });
+            }
+        };
+        if is_plain_identifier(&name) {
+            let index = hit_index.get_or_insert_with(|| hit_identifier_index(hits));
+            if let Some(candidates) = index.get(name.as_str()) {
+                for &idx in candidates {
+                    consider(&hits[idx]);
+                }
+            }
+        } else {
+            for hit in hits {
+                consider(hit);
             }
         }
         let status = if references == 0 {
@@ -230,6 +249,39 @@ fn attach_impact_with_method(
             sites,
             note: impact_note,
         });
+    }
+}
+
+/// A name that is exactly one identifier under [`is_ident_byte`], the same
+/// boundary rule `contains_identifier` uses. Anything else falls back to a
+/// full hit scan so private names (`#field`) and Unicode still work.
+fn is_plain_identifier(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(is_ident_byte)
+}
+
+fn hit_identifier_index(hits: &[ReferenceHit]) -> HashMap<String, Vec<usize>> {
+    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+    for (hit_idx, hit) in hits.iter().enumerate() {
+        let bytes = hit.text.as_bytes();
+        let mut start = None;
+        for (pos, &byte) in bytes.iter().enumerate() {
+            if is_ident_byte(byte) {
+                start.get_or_insert(pos);
+            } else if let Some(from) = start.take() {
+                index_hit(&mut index, &hit.text[from..pos], hit_idx);
+            }
+        }
+        if let Some(from) = start {
+            index_hit(&mut index, &hit.text[from..], hit_idx);
+        }
+    }
+    index
+}
+
+fn index_hit(index: &mut HashMap<String, Vec<usize>>, token: &str, hit_idx: usize) {
+    let entry = index.entry(token.to_string()).or_default();
+    if entry.last().copied() != Some(hit_idx) {
+        entry.push(hit_idx);
     }
 }
 
