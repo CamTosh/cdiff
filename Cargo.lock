@@ -693,6 +693,7 @@ name = "sd-core"
 version = "0.3.2"
 dependencies = [
  "blake3",
+ "rayon",
  "serde",
  "serde_json",
  "similar",
@@ -726,6 +727,7 @@ name = "sd-git"
 version = "0.3.2"
 dependencies = [
  "anyhow",
+ "rayon",
  "sd-core",
 ]
 

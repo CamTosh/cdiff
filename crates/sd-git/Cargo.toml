@@ -12,4 +12,5 @@ categories = ['development-tools']
 
 [dependencies]
 anyhow.workspace = true
+rayon.workspace = true
 sd-core = { version = "0.3.2", path = "../sd-core" }
