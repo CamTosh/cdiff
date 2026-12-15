@@ -8,6 +8,10 @@
 //! is the plain `--impact repo` fallback. Callers can price that uncertainty
 //! correctly.
 
+use std::collections::HashMap;
+
+use rayon::prelude::*;
+
 use crate::model::Language;
 use crate::schema::{
     Change, ChangeType, Impact, ImpactKind, ImpactSite, ImpactStatus, Location, ReferenceKind,
@@ -150,86 +154,164 @@ fn attach_impact_with_method(
     indexed: bool,
 ) {
     let scope = scope.into();
-    for change in changes.iter_mut() {
-        let Some((name, kind)) = search_name(change) else {
-            continue;
-        };
-        let declaration = change.new.as_ref();
-        let origin = match kind {
-            ImpactKind::StaleReferences => change.old.as_ref().or(change.new.as_ref()),
-            ImpactKind::CallSites => change.new.as_ref().or(change.old.as_ref()),
-        };
-        let origin_file = origin.map(|location| location.file.as_str());
-        let qualifier = reference_qualifier(change, kind);
-        let mut references = 0usize;
-        let mut code_references = 0usize;
-        let mut text_references = 0usize;
-        let mut sites: Vec<ImpactSite> = Vec::new();
-        for hit in hits {
-            if !contains_identifier(&hit.text, &name) {
-                continue;
-            }
-            let same_file = origin_file == Some(hit.file.as_str());
-            if !matches_reference(&hit.text, &name, qualifier.as_deref(), same_file) {
-                continue;
-            }
-            if kind == ImpactKind::CallSites && is_declaration_line(declaration, hit) {
-                continue;
-            }
-            references += 1;
-            match hit.kind {
-                ReferenceKind::Code => code_references += 1,
-                ReferenceKind::Comment | ReferenceKind::String | ReferenceKind::Doc => {
-                    text_references += 1;
-                }
-            }
-            if sites.len() < max_sites {
-                sites.push(ImpactSite {
-                    file: hit.file.clone(),
-                    line: hit.line,
-                    column: hit.column,
-                    excerpt: excerpt(&hit.text),
-                    kind: hit.kind,
-                });
+    // Most searched names are plain identifiers. Index the hits once so each
+    // change only visits lines that mention its name instead of rescanning the
+    // whole hit set (which is O(changes * hits) on a large commit). Names that
+    // are not plain identifiers keep the full scan in the helper.
+    let hit_index = if hits.is_empty() {
+        HashMap::new()
+    } else {
+        hit_identifier_index(hits)
+    };
+    changes.par_iter_mut().for_each(|change| {
+        attach_impact_to_change(
+            change,
+            hits,
+            &hit_index,
+            &scope,
+            max_sites,
+            search_truncated,
+            note.as_deref(),
+            method,
+            indexed,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_impact_to_change(
+    change: &mut Change,
+    hits: &[ReferenceHit],
+    hit_index: &HashMap<&str, Vec<usize>>,
+    scope: &str,
+    max_sites: usize,
+    search_truncated: bool,
+    note: Option<&str>,
+    method: &'static str,
+    indexed: bool,
+) {
+    let Some((name, kind)) = search_name(change) else {
+        return;
+    };
+    let declaration = change.new.as_ref();
+    let origin = match kind {
+        ImpactKind::StaleReferences => change.old.as_ref().or(change.new.as_ref()),
+        ImpactKind::CallSites => change.new.as_ref().or(change.old.as_ref()),
+    };
+    let origin_file = origin.map(|location| location.file.as_str());
+    let qualifier = reference_qualifier(change, kind);
+    let mut references = 0usize;
+    let mut code_references = 0usize;
+    let mut text_references = 0usize;
+    let mut sites: Vec<ImpactSite> = Vec::new();
+    let mut consider = |hit: &ReferenceHit| {
+        if !contains_identifier(&hit.text, &name) {
+            return;
+        }
+        let same_file = origin_file == Some(hit.file.as_str());
+        if !matches_reference(&hit.text, &name, qualifier.as_deref(), same_file) {
+            return;
+        }
+        if kind == ImpactKind::CallSites && is_declaration_line(declaration, hit) {
+            return;
+        }
+        references += 1;
+        match hit.kind {
+            ReferenceKind::Code => code_references += 1,
+            ReferenceKind::Comment | ReferenceKind::String | ReferenceKind::Doc => {
+                text_references += 1;
             }
         }
-        let status = if references == 0 {
-            ImpactStatus::NoReferencesFound
-        } else {
-            ImpactStatus::ReferencesFound
-        };
-        let mut impact_note = note.clone();
-        if impact_note.is_none() {
-            impact_note = Some(if indexed {
-                "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references".to_string()
-            } else {
-                match kind {
-                    ImpactKind::StaleReferences => {
-                        "name-only textual scan; includes comments, strings, docs and same-named symbols in other scopes".to_string()
-                    }
-                    ImpactKind::CallSites => {
-                        "textual scan; call sites may need argument or type updates".to_string()
-                    }
-                }
+        if sites.len() < max_sites {
+            sites.push(ImpactSite {
+                file: hit.file.clone(),
+                line: hit.line,
+                column: hit.column,
+                excerpt: excerpt(&hit.text),
+                kind: hit.kind,
             });
         }
-        if let (Some(note), Some(qualifier)) = (impact_note.as_mut(), qualifier.as_deref()) {
-            note.push_str(&format!(
-                "; `{qualifier}.{name}` is a member, so only qualified or member-access references (`.{name}`) outside its declaring file are counted"
-            ));
+    };
+    if is_plain_identifier(&name) {
+        if let Some(candidates) = hit_index.get(name.as_str()) {
+            for &idx in candidates {
+                consider(&hits[idx]);
+            }
         }
-        change.impact = Some(Impact {
-            kind,
-            status,
-            method,
-            scope: scope.clone(),
-            references,
-            code_references,
-            text_references,
-            truncated: search_truncated || references > sites.len(),
-            sites,
-            note: impact_note,
+    } else {
+        for hit in hits {
+            consider(hit);
+        }
+    }
+    let status = if references == 0 {
+        ImpactStatus::NoReferencesFound
+    } else {
+        ImpactStatus::ReferencesFound
+    };
+    let mut impact_note = note.map(str::to_string);
+    if impact_note.is_none() {
+        impact_note = Some(if indexed {
+            "lexical whole-repo index; code references exclude comments, strings and docs, which are reported separately as text references".to_string()
+        } else {
+            match kind {
+                ImpactKind::StaleReferences => {
+                    "name-only textual scan; includes comments, strings, docs and same-named symbols in other scopes".to_string()
+                }
+                ImpactKind::CallSites => {
+                    "textual scan; call sites may need argument or type updates".to_string()
+                }
+            }
         });
+    }
+    if let (Some(note), Some(qualifier)) = (impact_note.as_mut(), qualifier.as_deref()) {
+        note.push_str(&format!(
+            "; `{qualifier}.{name}` is a member, so only qualified or member-access references (`.{name}`) outside its declaring file are counted"
+        ));
+    }
+    change.impact = Some(Impact {
+        kind,
+        status,
+        method,
+        scope: scope.to_string(),
+        references,
+        code_references,
+        text_references,
+        truncated: search_truncated || references > sites.len(),
+        sites,
+        note: impact_note,
+    });
+}
+
+/// A name that is exactly one identifier under [`is_ident_byte`], the same
+/// boundary rule `contains_identifier` uses. Anything else falls back to a
+/// full hit scan so private names (`#field`) and Unicode still work.
+fn is_plain_identifier(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(is_ident_byte)
+}
+
+fn hit_identifier_index<'a>(hits: &'a [ReferenceHit]) -> HashMap<&'a str, Vec<usize>> {
+    let mut index: HashMap<&'a str, Vec<usize>> = HashMap::new();
+    for (hit_idx, hit) in hits.iter().enumerate() {
+        let bytes = hit.text.as_bytes();
+        let mut start = None;
+        for (pos, &byte) in bytes.iter().enumerate() {
+            if is_ident_byte(byte) {
+                start.get_or_insert(pos);
+            } else if let Some(from) = start.take() {
+                index_hit(&mut index, &hit.text[from..pos], hit_idx);
+            }
+        }
+        if let Some(from) = start {
+            index_hit(&mut index, &hit.text[from..], hit_idx);
+        }
+    }
+    index
+}
+
+fn index_hit<'a>(index: &mut HashMap<&'a str, Vec<usize>>, token: &'a str, hit_idx: usize) {
+    let entry = index.entry(token).or_default();
+    if entry.last().copied() != Some(hit_idx) {
+        entry.push(hit_idx);
     }
 }
 

@@ -796,15 +796,9 @@ impl Engine {
         let git_repo = GitRepo::open(repo_path).map_err(EngineError::git)?;
         let side = GrepSide::Worktree;
         let candidate = git_repo
-            .grep(std::slice::from_ref(&pattern), &side)
+            .grep_files(std::slice::from_ref(&pattern), &side)
             .map_err(EngineError::git)?;
-        let mut files: Vec<String> = candidate
-            .hits
-            .iter()
-            .map(|hit| hit.file.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let mut files = candidate.files;
         let mut truncated = candidate.truncated;
         if files.len() > 2_000 {
             files.truncate(2_000);
@@ -1111,6 +1105,36 @@ fn hit_column(text: &str, patterns: &[String]) -> u32 {
         .unwrap_or(1)
 }
 
+fn is_plain_identifier(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(is_ident_byte)
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+}
+
+/// Column of the first whole identifier in `text` that is one of `names`.
+/// Equivalent to the minimum `column_of` over every matching pattern.
+fn first_identifier_column(text: &str, names: &std::collections::HashSet<&str>) -> Option<u32> {
+    let bytes = text.as_bytes();
+    let mut start = None;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if is_ident_byte(byte) {
+            start.get_or_insert(idx);
+        } else if let Some(from) = start.take() {
+            if names.contains(&text[from..idx]) {
+                return Some((from + 1) as u32);
+            }
+        }
+    }
+    if let Some(from) = start {
+        if names.contains(&text[from..]) {
+            return Some((from + 1) as u32);
+        }
+    }
+    None
+}
+
 /// Lex one candidate file for the indexed impact/refs search.
 ///
 /// Code files use the language-aware comment/string scanner. Document formats
@@ -1123,15 +1147,27 @@ fn indexed_hits(path: &str, source: &str, patterns: &[String]) -> Vec<ReferenceH
     };
     if language.is_document() {
         let mut hits = Vec::new();
+        // Document lines (especially minified JSON or long Markdown prose) can
+        // be far longer than code lines. Tokenize each line once instead of
+        // asking every pattern whether it occurs.
+        let plain = patterns.iter().all(|pattern| is_plain_identifier(pattern));
+        let names: std::collections::HashSet<&str> = patterns.iter().map(String::as_str).collect();
         for (idx, line) in source.lines().enumerate() {
-            if patterns
+            let column = if plain {
+                first_identifier_column(line, &names)
+            } else if patterns
                 .iter()
                 .any(|pattern| sd_core::impact::contains_identifier(line, pattern))
             {
+                Some(hit_column(line, patterns))
+            } else {
+                None
+            };
+            if let Some(column) = column {
                 hits.push(ReferenceHit {
                     file: path.to_string(),
                     line: idx as u32 + 1,
-                    column: hit_column(line, patterns),
+                    column,
                     text: line.to_string(),
                     kind: ReferenceKind::Doc,
                 });
@@ -1364,7 +1400,7 @@ fn apply_indexed_git_impact(
         GrepSide::Index => "repo:index".to_string(),
         GrepSide::Revision(ref rev) => format!("repo:{rev}"),
     };
-    let candidate = match repo.grep(&patterns, &side) {
+    let candidate = match repo.grep_files(&patterns, &side) {
         Ok(result) => result,
         Err(error) => {
             warnings.push(Warning {
@@ -1377,13 +1413,7 @@ fn apply_indexed_git_impact(
             return;
         }
     };
-    let mut files: Vec<String> = candidate
-        .hits
-        .iter()
-        .map(|hit| hit.file.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let mut files = candidate.files;
     let mut truncated = candidate.truncated;
     if files.len() > 2_000 {
         files.truncate(2_000);
@@ -1403,10 +1433,16 @@ fn apply_indexed_git_impact(
         }
     };
     truncated |= read.truncated;
-    let mut hits = Vec::new();
-    for (path, source) in &read.files {
-        hits.extend(indexed_hits(path, source, &patterns));
-    }
+    // Lex candidate files in parallel; indexed collection preserves file
+    // order, so reference sites remain deterministic.
+    let hits: Vec<ReferenceHit> = read
+        .files
+        .par_iter()
+        .map(|(path, source)| indexed_hits(path, source, &patterns))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .flatten()
+        .collect();
     attach_indexed_impact(
         changes,
         &hits,

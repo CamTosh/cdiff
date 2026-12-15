@@ -6,6 +6,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
+use rayon::prelude::*;
 use sd_core::schema::{FileChange, FileChangeType};
 
 #[derive(Clone, Debug)]
@@ -651,6 +652,17 @@ pub struct GrepResult {
     pub truncated: bool,
 }
 
+/// Candidate files from a whole-tree search, without materializing matched
+/// lines. Indexed impact reads and lexes these files anyway, so asking git for
+/// paths only avoids formatting every matching line (a single minified or
+/// generated line can otherwise dominate the search).
+#[derive(Clone, Debug, Default)]
+pub struct GrepFiles {
+    pub files: Vec<String>,
+    pub files_scanned: usize,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ReadFiles {
     pub files: Vec<(String, String)>,
@@ -665,6 +677,7 @@ pub struct GrepHit {
 }
 
 const MAX_GREP_HITS: usize = 100_000;
+const MAX_GREP_FILES: usize = 20_000;
 
 impl GitRepo {
     /// Cheap manifest: file list and insertion/deletion counts, no blobs.
@@ -881,11 +894,111 @@ impl GitRepo {
         })
     }
 
+    /// Discover the files that contain at least one pattern, without reading
+    /// or formatting their matching lines.
+    ///
+    /// This is the same search as [`GitRepo::grep`] (`-F`, `-I`, worktree
+    /// untracked files included) but uses `git grep -l -z`. Callers that scan
+    /// the returned files themselves get the same candidates at a fraction of
+    /// the cost on trees with very long matching lines.
+    pub fn grep_files(&self, patterns: &[String], side: &GrepSide) -> Result<GrepFiles> {
+        if patterns.is_empty() {
+            return Ok(GrepFiles::default());
+        }
+        // The file count and the grep are independent git processes; overlap
+        // their startup cost instead of paying two sequential spawns.
+        let (files_scanned, matched) = rayon::join(
+            || self.count_files(side),
+            || self.grep_file_matches(patterns, side),
+        );
+        let files_scanned = files_scanned?;
+        let (files, truncated) = matched?;
+        Ok(GrepFiles {
+            files: files.into_iter().collect(),
+            files_scanned,
+            truncated,
+        })
+    }
+
+    fn grep_file_matches(
+        &self,
+        patterns: &[String],
+        side: &GrepSide,
+    ) -> Result<(std::collections::BTreeSet<String>, bool)> {
+        let rev_prefix = match side {
+            GrepSide::Revision(rev) => Some(format!("{rev}:")),
+            _ => None,
+        };
+        let mut files = std::collections::BTreeSet::new();
+        let mut truncated = false;
+        for batch in patterns.chunks(64) {
+            let mut args: Vec<String> = vec![
+                "grep".to_string(),
+                "-l".to_string(),
+                "-z".to_string(),
+                "-I".to_string(),
+                "-F".to_string(),
+                "--no-color".to_string(),
+            ];
+            if matches!(side, GrepSide::Index) {
+                args.push("--cached".to_string());
+            } else if matches!(side, GrepSide::Worktree) {
+                args.push("--untracked".to_string());
+                args.push("--exclude-standard".to_string());
+            }
+            for pattern in batch {
+                args.push("-e".to_string());
+                args.push(pattern.clone());
+            }
+            if let GrepSide::Revision(rev) = side {
+                args.push(rev.clone());
+            }
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .args(&args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+            if !output.status.success() && output.status.code() != Some(1) {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let first_line = stderr
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("unknown git grep error");
+                bail!("{first_line}");
+            }
+            for token in output.stdout.split(|byte| *byte == 0) {
+                if token.is_empty() {
+                    continue;
+                }
+                let path = String::from_utf8_lossy(token);
+                // `git grep -l <tree-ish>` prefixes paths with `<rev>:`.
+                let path = match &rev_prefix {
+                    Some(prefix) => path.strip_prefix(prefix.as_str()).unwrap_or(&path),
+                    None => &path,
+                };
+                files.insert(path.to_string());
+                if files.len() >= MAX_GREP_FILES {
+                    truncated = true;
+                    break;
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+        Ok((files, truncated))
+    }
+
     /// Read the given files from the worktree, index or revision.
     ///
     /// Used by indexed impact checks to lex candidate files; the caller bounds
     /// the candidate list. Non-UTF-8 and missing files are skipped.
     pub fn read_text_files(&self, paths: &[String], side: &GrepSide) -> Result<ReadFiles> {
+        if matches!(side, GrepSide::Worktree) {
+            return self.read_worktree_text_files(paths);
+        }
         let mut out = ReadFiles::default();
         let mut total_bytes = 0usize;
         let mut cat = None;
@@ -894,34 +1007,46 @@ impl GitRepo {
                 out.truncated = true;
                 break;
             }
-            let source = match side {
-                GrepSide::Worktree => {
-                    let full = self.path.join(path);
-                    if fs::metadata(&full)
-                        .map(|m| m.len() > 8 * 1024 * 1024)
-                        .unwrap_or(true)
-                    {
-                        out.truncated = true;
-                        continue;
-                    }
-                    read_worktree(&self.path, path)?
-                }
-                GrepSide::Index | GrepSide::Revision(_) => {
-                    if cat.is_none() {
-                        cat = Some(CatFile::new(&self.path)?);
-                    }
-                    let spec = match side {
-                        GrepSide::Index => format!(":{path}"),
-                        GrepSide::Revision(rev) => format!("{rev}:{path}"),
-                        GrepSide::Worktree => unreachable!(),
-                    };
-                    let bytes = cat.as_mut().unwrap().read_blob(&spec)?;
-                    total_bytes += bytes.len();
-                    String::from_utf8(bytes).ok()
-                }
+            if cat.is_none() {
+                cat = Some(CatFile::new(&self.path)?);
+            }
+            let spec = match side {
+                GrepSide::Index => format!(":{path}"),
+                GrepSide::Revision(rev) => format!("{rev}:{path}"),
+                GrepSide::Worktree => unreachable!(),
             };
-            if let Some(source) = source {
+            let bytes = cat.as_mut().unwrap().read_blob(&spec)?;
+            total_bytes += bytes.len();
+            if let Ok(source) = String::from_utf8(bytes) {
                 out.files.push((path.clone(), source));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Worktree reads are independent, so fill the candidate list in parallel.
+    /// Collection preserves path order, keeping reference sites deterministic.
+    fn read_worktree_text_files(&self, paths: &[String]) -> Result<ReadFiles> {
+        let results: Vec<Result<(String, Option<String>, bool)>> = paths
+            .par_iter()
+            .map(|path| {
+                let full = self.path.join(path);
+                if fs::metadata(&full)
+                    .map(|m| m.len() > 8 * 1024 * 1024)
+                    .unwrap_or(true)
+                {
+                    return Ok((path.clone(), None, true));
+                }
+                let source = read_worktree(&self.path, path)?;
+                Ok((path.clone(), source, false))
+            })
+            .collect();
+        let mut out = ReadFiles::default();
+        for result in results {
+            let (path, source, truncated) = result?;
+            out.truncated |= truncated;
+            if let Some(source) = source {
+                out.files.push((path, source));
             }
         }
         Ok(out)
@@ -929,13 +1054,20 @@ impl GitRepo {
 
     fn count_files(&self, side: &GrepSide) -> Result<usize> {
         let args: Vec<String> = match side {
-            GrepSide::Worktree | GrepSide::Index => {
-                let mut args = vec!["ls-files".to_string(), "-z".to_string()];
-                if matches!(side, GrepSide::Index) {
-                    args.push("--cached".to_string());
-                }
-                args
-            }
+            // One process lists tracked and untracked files together. The old
+            // two-process form cost another git startup per search.
+            GrepSide::Worktree => vec![
+                "ls-files".to_string(),
+                "-z".to_string(),
+                "--cached".to_string(),
+                "--others".to_string(),
+                "--exclude-standard".to_string(),
+            ],
+            GrepSide::Index => vec![
+                "ls-files".to_string(),
+                "-z".to_string(),
+                "--cached".to_string(),
+            ],
             GrepSide::Revision(rev) => vec![
                 "ls-tree".to_string(),
                 "-r".to_string(),
@@ -945,11 +1077,7 @@ impl GitRepo {
             ],
         };
         let output = self.git_owned(&args)?;
-        let mut count = count_nul_tokens(&output.stdout);
-        if matches!(side, GrepSide::Worktree) {
-            count += self.untracked_files(&[])?.len();
-        }
-        Ok(count)
+        Ok(count_nul_tokens(&output.stdout))
     }
 
     fn manifest_untracked(&self, paths: &[String]) -> Result<Vec<ManifestEntry>> {
