@@ -24,4 +24,4 @@ sd-core = { version = "0.3.3", path = "../sd-core" }
 sd-engine = { version = "0.3.3", path = "../sd-engine" }
 sd-format = { version = "0.3.3", path = "../sd-format" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
-tower-http = { version = "0.6", features = ["compression-gzip"] }
+tower-http = { version = "0.7", features = ["compression-gzip"] }
