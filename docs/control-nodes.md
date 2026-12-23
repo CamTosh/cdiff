@@ -10,6 +10,10 @@ the TypeScript/JavaScript/TSX adapter; every other language reports no control
 nodes and says so through `control_coverage`. The layer does not affect symbol
 matching, field matching, containers, file changes, hunks or risk.
 
+The supported slice was chosen from the target long-lived monorepo: roughly
+10,000 tracked files, about 8,400 of them `.ts`. Starting with the TypeScript
+family covers the dominant language without claiming coverage for the rest.
+
 ## Entity
 
 ```json
