@@ -68,6 +68,16 @@ impl Language {
         Language::Bash,
     ];
 
+    /// Whether this language adapter currently extracts runtime control nodes.
+    /// Only the TypeScript/JavaScript/TSX adapter does in this revision; other
+    /// adapters leave `FileUnit::control_nodes` empty.
+    pub fn extracts_control_nodes(self) -> bool {
+        matches!(
+            self,
+            Language::TypeScript | Language::JavaScript | Language::Tsx
+        )
+    }
+
     /// Structured document formats with a non-tree-sitter extractor (JSON, YAML,
     /// TOML, SQL, Markdown and Prisma).
     pub const DOCUMENTS: &'static [Language] = &[
@@ -553,6 +563,106 @@ pub enum ParseQuality {
     Degraded,
 }
 
+/// A runtime control-flow condition or guard.
+///
+/// Control nodes are a separate layer from declarations. A condition change
+/// does not make the enclosing declaration a different symbol, and a condition
+/// is not a `SymbolKind`. The extractor records the predicate text and hash,
+/// its enclosing declaration/container, its source range, and the branch path
+/// that leads to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlKind {
+    If,
+    /// An early-exit boolean guard, for example `if (!user) return;`.
+    Guard,
+    /// `unless` in languages that have it.
+    Unless,
+    /// A `switch`/`case` statement discriminant.
+    Switch,
+    /// One `case`/`default` arm of a switch.
+    SwitchArm,
+    /// A loop test (`while`, `do`, or a `for` condition).
+    Loop,
+    /// A ternary or conditional expression.
+    Ternary,
+    /// A `match` discriminant or `match` statement.
+    Match,
+    /// One arm of a `match`.
+    MatchArm,
+    /// A catch/except condition where the language has one.
+    Catch,
+}
+
+impl ControlKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ControlKind::If => "if",
+            ControlKind::Guard => "guard",
+            ControlKind::Unless => "unless",
+            ControlKind::Switch => "switch",
+            ControlKind::SwitchArm => "switch_arm",
+            ControlKind::Loop => "loop",
+            ControlKind::Ternary => "ternary",
+            ControlKind::Match => "match",
+            ControlKind::MatchArm => "match_arm",
+            ControlKind::Catch => "catch",
+        }
+    }
+
+    /// Matching family. `if` and `guard` describe the same syntactic construct
+    /// and may be reclassified without becoming a remove + add. Other kinds
+    /// keep distinct families.
+    pub fn family(self) -> &'static str {
+        match self {
+            ControlKind::If | ControlKind::Guard | ControlKind::Unless => "conditional",
+            ControlKind::Switch => "switch",
+            ControlKind::SwitchArm => "switch_arm",
+            ControlKind::Loop => "loop",
+            ControlKind::Ternary => "ternary",
+            ControlKind::Match => "match",
+            ControlKind::MatchArm => "match_arm",
+            ControlKind::Catch => "catch",
+        }
+    }
+}
+
+/// One extracted runtime condition.
+///
+/// `id` is content-addressed inside a scope: file, enclosing declaration,
+/// container, branch path, kind, expression hash, label and a stable occurrence
+/// ordinal for identical nodes. An unchanged condition keeps its id; a changed
+/// expression produces a new id linked by a `modify` control change. The
+/// matching policy, not a mutable id, carries identity across commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlNode {
+    pub id: String,
+    pub language: Language,
+    pub kind: ControlKind,
+    /// Source text of the predicate, label or guard, without outer parentheses.
+    pub expression: String,
+    /// Formatting-insensitive hash of the expression tokens.
+    pub expression_hash: Hash,
+    pub file: String,
+    /// Nearest enclosing declaration's qualified name, when one exists.
+    pub enclosing: Option<String>,
+    /// Nearest enclosing container's qualified name, when one exists.
+    pub container: Option<String>,
+    pub range: SourceRange,
+    /// Labels of the branches that enclose this node, outermost first.
+    pub branch_path: Vec<String>,
+    /// The node's own branch label (a `case`/`default`/arm label), when it has
+    /// one. The node kind itself describes `if`/`loop`/`switch` etc.
+    pub label: Option<String>,
+    pub parse_quality: ParseQuality,
+}
+
+impl ControlNode {
+    pub fn expression_hash_hex(&self) -> String {
+        crate::hash::hash_hex(&self.expression_hash)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileUnit {
     pub path: String,
@@ -562,6 +672,9 @@ pub struct FileUnit {
     /// Structural scopes that are not themselves declarations (or that declare
     /// a scope whose changes are reported as container changes).
     pub containers: Vec<Container>,
+    /// Runtime conditions and guards extracted by the adapter. Empty when the
+    /// language is unsupported or the adapter does not extract control nodes.
+    pub control_nodes: Vec<ControlNode>,
     /// Import/include/module specifiers, normalized and deduplicated.
     pub imports: Vec<String>,
     pub parse_quality: ParseQuality,
@@ -604,10 +717,16 @@ impl FileUnit {
             source_hash: crate::hash::hash_bytes(source.as_bytes()),
             symbols,
             containers,
+            control_nodes: Vec::new(),
             imports: Vec::new(),
             parse_quality,
             warnings,
         }
+    }
+
+    pub fn with_control_nodes(mut self, control_nodes: Vec<ControlNode>) -> Self {
+        self.control_nodes = control_nodes;
+        self
     }
 
     pub fn with_imports(mut self, imports: Vec<String>) -> Self {

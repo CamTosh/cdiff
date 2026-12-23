@@ -380,6 +380,51 @@ pub fn render(response: &DiffResponse) -> String {
             }
         }
     }
+    if !response.control_changes.is_empty() {
+        let _ = writeln!(out);
+    }
+    for change in &response.control_changes {
+        let location = change.new.as_ref().or(change.old.as_ref());
+        let mut place = location
+            .map(|loc| format!("{}:{}", loc.file, loc.range.start_line))
+            .unwrap_or_default();
+        if let Some(loc) = location {
+            if !loc.branch_path.is_empty() {
+                place.push_str(&format!(" [{}]", loc.branch_path.join("/")));
+            }
+            if let Some(label) = &loc.label {
+                place.push_str(&format!(" label={label}"));
+            }
+        }
+        let _ = writeln!(
+            out,
+            "  {:<8} control:{:<10} {:<30} {}",
+            change.kind.as_str(),
+            change.control_kind.as_str(),
+            change.expression,
+            place
+        );
+        if change
+            .attributes
+            .get("ambiguous")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+        {
+            let reason = change
+                .attributes
+                .get("ambiguous_reason")
+                .and_then(|value| value.as_str())
+                .unwrap_or("ambiguous");
+            let _ = writeln!(out, "             ambiguous: {reason}");
+        }
+    }
+    if response.control_coverage.files_unsupported > 0 {
+        let _ = writeln!(
+            out,
+            "  control coverage: {} changed file(s) in languages without a control extractor",
+            response.control_coverage.files_unsupported
+        );
+    }
     if !response.warnings.is_empty() {
         let _ = writeln!(out);
     }

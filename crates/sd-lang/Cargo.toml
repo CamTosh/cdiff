@@ -11,7 +11,7 @@ keywords = ['diff', 'semantic', 'tree-sitter', 'typescript', 'python']
 categories = ['development-tools', 'parser-implementations']
 
 [dependencies]
-sd-core = { version = "0.3.2", path = "../sd-core" }
+sd-core = { version = "0.3.3", path = "../sd-core" }
 blake3.workspace = true
 rayon.workspace = true
 tree-sitter.workspace = true

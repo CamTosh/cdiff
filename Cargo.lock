@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "cdiff"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "clap",
  "sd-core",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "cdiff-api"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "cdiff-mcp"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "sd-core",
@@ -690,7 +690,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sd-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "blake3",
  "rayon",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "sd-engine"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "rayon",
@@ -713,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "sd-format"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "sd-core",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "sd-git"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "rayon",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "sd-lang"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "blake3",
  "rayon",

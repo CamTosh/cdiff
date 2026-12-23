@@ -8,8 +8,8 @@ use crate::model::{
     Symbol, SymbolKind, Token,
 };
 use crate::schema::{
-    Change, ChangeType, ConfidenceBucket, ContainerChange, FileChange, FileChangeType, Location,
-    Options,
+    Change, ChangeType, ConfidenceBucket, ContainerChange, ControlChange, FileChange,
+    FileChangeType, Location, Options,
 };
 
 /// Body similarity that is strong enough on its own to call a cross-file
@@ -79,6 +79,7 @@ impl MatchContext {
 pub struct MatcherResult {
     pub changes: Vec<Change>,
     pub container_changes: Vec<ContainerChange>,
+    pub control_changes: Vec<ControlChange>,
     pub file_changes: Vec<FileChange>,
 }
 
@@ -93,14 +94,20 @@ pub fn diff_units(old: &FileUnit, new: &FileUnit, options: &Options) -> MatcherR
     if old.path != new.path && !old.path.is_empty() && !new.path.is_empty() {
         context.add_file_move(&old.path, &new.path, 1.0);
     }
-    diff_symbols_with_containers(
+    let mut result = diff_symbols_with_containers(
         &old.symbols,
         &new.symbols,
         &old.containers,
         &new.containers,
         options,
         &context,
-    )
+    );
+    result.control_changes = crate::control::diff_control_nodes(
+        &old.control_nodes,
+        &new.control_nodes,
+        &context.file_moves,
+    );
+    result
 }
 
 pub fn diff_symbols(
@@ -195,6 +202,7 @@ pub fn diff_symbols_with_containers(
     let mut result = MatcherResult {
         changes: Vec::new(),
         container_changes: container_match.changes.clone(),
+        control_changes: Vec::new(),
         file_changes: context.file_changes.clone(),
     };
 

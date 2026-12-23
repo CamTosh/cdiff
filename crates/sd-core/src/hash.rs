@@ -7,6 +7,30 @@ pub fn hash_bytes(bytes: &[u8]) -> Hash {
     *blake3::hash(bytes).as_bytes()
 }
 
+/// Lowercase hexadecimal form of a content hash, for protocol fields that must
+/// be stable across processes and languages.
+pub fn hash_hex(hash: &Hash) -> String {
+    let mut out = String::with_capacity(hash.len() * 2);
+    for byte in hash {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+/// Short, stable identifier derived from arbitrary input.
+pub fn short_hash_hex(input: &str) -> String {
+    hash_hex(&hash_bytes(input.as_bytes()))
+        .chars()
+        .take(12)
+        .collect()
+}
+
+/// Short, stable identifier derived from an existing content hash.
+pub fn short_hex(hash: &Hash) -> String {
+    hash_hex(hash).chars().take(12).collect()
+}
+
 pub fn hash_tokens(label: &str, tokens: &[Token]) -> Hash {
     let mut hasher = blake3::Hasher::new();
     hasher.update(label.as_bytes());

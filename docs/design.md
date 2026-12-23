@@ -23,6 +23,19 @@ a prettier patch. It is a smaller, structured, deterministic answer:
 An agent can then decide which files to read, which tests to run and what to
 put in a pull-request description. A reviewer can focus on the semantic delta.
 
+## 1.1 Runtime conditions
+
+Declarations answer *what exists*; a runtime condition answers *when a path is
+taken*. `if`, guard, `switch`/`switch-arm`, loop and ternary conditions are
+separate entities with expression text/hash, enclosing declaration, branch path
+and source range. They are reported in `control_changes` and never change the
+symbol or container counts. The identity policy is deliberately conservative:
+in-place expression changes are `modify`, unique same-expression movements are
+`move`, duplicate or ambiguous candidates are explicit remove/add with
+`ambiguous`, and unsupported languages are counted in `control_coverage`.
+
+See [control-nodes.md](control-nodes.md).
+
 ## 2. Non-goals
 
 - Formal program equivalence.

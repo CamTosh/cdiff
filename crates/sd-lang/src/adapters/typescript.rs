@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 use sd_core::model::{
-    Container, ContainerKind, ContainerOrigin, FileUnit, Language, ParseQuality, Symbol,
-    SymbolKind, SymbolMetadata, Token,
+    Container, ContainerKind, ContainerOrigin, ControlKind, ControlNode, FileUnit, Hash, Language,
+    ParseQuality, SourceRange, Symbol, SymbolKind, SymbolMetadata, Token,
 };
 use tree_sitter::{Node, Parser};
 
@@ -168,6 +168,15 @@ fn parse_with_language(
     let mut containers = extraction.containers;
     crate::common::dedupe_symbols(&mut symbols);
     crate::common::dedupe_containers(&mut containers);
+    let control_nodes = collect_file_control_nodes(
+        root,
+        source,
+        path,
+        language,
+        parse_quality,
+        &symbols,
+        &containers,
+    );
     FileUnit::with_containers(
         path,
         language,
@@ -177,6 +186,483 @@ fn parse_with_language(
         parse_quality,
         warnings,
     )
+    .with_control_nodes(control_nodes)
+}
+
+/// Declaration-like nodes start a new control scope: conditions inside a
+/// nested function or method are relative to that declaration, not to the loop
+/// or branch that happens to contain the function.
+const FUNCTION_LIKE_NODES: &[&str] = &[
+    "function_declaration",
+    "generator_function_declaration",
+    "function_expression",
+    "arrow_function",
+    "method_definition",
+];
+
+struct ControlContext<'a> {
+    source: &'a str,
+    file: &'a str,
+    language: Language,
+    parse_quality: ParseQuality,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_file_control_nodes(
+    root: Node<'_>,
+    source: &str,
+    file: &str,
+    language: Language,
+    parse_quality: ParseQuality,
+    symbols: &[Symbol],
+    containers: &[Container],
+) -> Vec<ControlNode> {
+    let ctx = ControlContext {
+        source,
+        file,
+        language,
+        parse_quality,
+    };
+    let mut nodes = Vec::new();
+    let mut branch_path = Vec::new();
+    walk_control_nodes(root, &ctx, &mut branch_path, &mut nodes);
+    for node in &mut nodes {
+        node.enclosing = enclosing_symbol(node.range, symbols);
+        node.container = enclosing_container(node.range, containers);
+    }
+    // Normalize source order so duplicate ordinals and ids do not depend on
+    // traversal choice (for example `do` bodies precede their test in source).
+    nodes.sort_by(|left, right| control_order_key(left).cmp(&control_order_key(right)));
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for node in &mut nodes {
+        let key = format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}",
+            node.language.as_str(),
+            node.file,
+            node.enclosing.as_deref().unwrap_or(""),
+            node.container.as_deref().unwrap_or(""),
+            node.kind.as_str(),
+            node.branch_path.join("\u{1f}"),
+            node.label.as_deref().unwrap_or(""),
+            node.expression_hash_hex(),
+        );
+        let ordinal = seen.entry(key.clone()).or_insert(0);
+        node.id = format!(
+            "ctl_{}",
+            sd_core::hash::short_hash_hex(&format!("{key}:{}", *ordinal))
+        );
+        *ordinal += 1;
+    }
+    nodes
+}
+
+fn control_order_key(
+    node: &ControlNode,
+) -> (
+    u32,
+    u32,
+    u32,
+    u32,
+    &'static str,
+    Option<&str>,
+    &str,
+    &[String],
+) {
+    (
+        node.range.start_line,
+        node.range.start_column,
+        node.range.end_line,
+        node.range.end_column,
+        node.kind.as_str(),
+        node.label.as_deref(),
+        node.expression.as_str(),
+        node.branch_path.as_slice(),
+    )
+}
+
+fn enclosing_symbol(source_range: SourceRange, symbols: &[Symbol]) -> Option<String> {
+    symbols
+        .iter()
+        .filter(|symbol| {
+            symbol.range.start_line <= source_range.start_line
+                && symbol.range.end_line >= source_range.end_line
+        })
+        .min_by_key(|symbol| {
+            (
+                symbol
+                    .range
+                    .end_line
+                    .saturating_sub(symbol.range.start_line),
+                std::cmp::Reverse(symbol.range.start_line),
+            )
+        })
+        .map(|symbol| symbol.qualified_name.clone())
+}
+
+fn enclosing_container(source_range: SourceRange, containers: &[Container]) -> Option<String> {
+    containers
+        .iter()
+        .filter(|container| {
+            container.range.start_line <= source_range.start_line
+                && container.range.end_line >= source_range.end_line
+        })
+        .min_by_key(|container| {
+            (
+                container
+                    .range
+                    .end_line
+                    .saturating_sub(container.range.start_line),
+                std::cmp::Reverse(container.range.start_line),
+            )
+        })
+        .map(|container| container.qualified_name.clone())
+}
+
+fn walk_control_nodes(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let kind = node.kind();
+    if FUNCTION_LIKE_NODES.contains(&kind) {
+        let mut inner = Vec::new();
+        walk_named_children(node, ctx, &mut inner, out);
+        return;
+    }
+    match kind {
+        "if_statement" => {
+            walk_if_statement(node, ctx, branch_path, out);
+            return;
+        }
+        "switch_statement" => {
+            walk_switch_statement(node, ctx, branch_path, out);
+            return;
+        }
+        "ternary_expression" => {
+            walk_ternary_expression(node, ctx, branch_path, out);
+            return;
+        }
+        "while_statement" | "do_statement" => {
+            walk_loop_statement(node, ctx, branch_path, out);
+            return;
+        }
+        "for_statement" => {
+            walk_for_statement(node, ctx, branch_path, out);
+            return;
+        }
+        _ => {}
+    }
+    walk_named_children(node, ctx, branch_path, out);
+}
+
+fn walk_named_children(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.is_named() {
+            walk_control_nodes(child, ctx, branch_path, out);
+        }
+    }
+}
+
+fn unwrap_parentheses(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "parenthesized_expression" {
+        let Some(inner) = node.named_child(0) else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+fn node_expression(node: Node<'_>, source: &str) -> (String, Hash) {
+    let expression = node_text(node, source);
+    let tokens = collect_tokens(node, source, &TokenOptions::NONE);
+    (
+        expression,
+        sd_core::hash::hash_tokens("control:expression", &tokens),
+    )
+}
+
+fn text_expression(text: &str) -> (String, Hash) {
+    let expression = text.to_string();
+    let tokens = vec![Token::new("text", expression.clone(), false)];
+    (
+        expression,
+        sd_core::hash::hash_tokens("control:expression", &tokens),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_control_node(
+    kind: ControlKind,
+    expression: String,
+    expression_hash: Hash,
+    source_range: SourceRange,
+    ctx: &ControlContext<'_>,
+    branch_path: &[String],
+    label: Option<String>,
+) -> ControlNode {
+    ControlNode {
+        id: String::new(),
+        language: ctx.language,
+        kind,
+        expression,
+        expression_hash,
+        file: ctx.file.to_string(),
+        enclosing: None,
+        container: None,
+        range: source_range,
+        branch_path: branch_path.to_vec(),
+        label,
+        parse_quality: ctx.parse_quality,
+    }
+}
+
+fn is_guard_if(node: Node<'_>) -> bool {
+    if node.child_by_field_name("alternative").is_some() {
+        return false;
+    }
+    let Some(consequence) = node.child_by_field_name("consequence") else {
+        return false;
+    };
+    let statement = if consequence.kind() == "statement_block" {
+        let mut statements: Vec<Node<'_>> = named_children(consequence)
+            .into_iter()
+            .filter(|child| child.kind() != "comment")
+            .collect();
+        if statements.len() != 1 {
+            return false;
+        }
+        statements.remove(0)
+    } else {
+        consequence
+    };
+    matches!(
+        statement.kind(),
+        "return_statement" | "throw_statement" | "continue_statement" | "break_statement"
+    )
+}
+
+fn walk_if_statement(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let Some(raw_condition) = node.child_by_field_name("condition") else {
+        walk_named_children(node, ctx, branch_path, out);
+        return;
+    };
+    let expression_node = unwrap_parentheses(raw_condition);
+    let (expression, expression_hash) = node_expression(expression_node, ctx.source);
+    let kind = if is_guard_if(node) {
+        ControlKind::Guard
+    } else {
+        ControlKind::If
+    };
+    out.push(make_control_node(
+        kind,
+        expression,
+        expression_hash,
+        range(expression_node),
+        ctx,
+        branch_path,
+        None,
+    ));
+    walk_control_nodes(expression_node, ctx, branch_path, out);
+    if let Some(consequence) = node.child_by_field_name("consequence") {
+        let mut path = branch_path.clone();
+        path.push("if:then".to_string());
+        walk_control_nodes(consequence, ctx, &mut path, out);
+    }
+    if let Some(alternative) = node.child_by_field_name("alternative") {
+        let mut path = branch_path.clone();
+        path.push("if:else".to_string());
+        walk_control_nodes(alternative, ctx, &mut path, out);
+    }
+}
+
+fn walk_switch_statement(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let Some(raw_value) = node.child_by_field_name("value") else {
+        walk_named_children(node, ctx, branch_path, out);
+        return;
+    };
+    let value_node = unwrap_parentheses(raw_value);
+    let (expression, expression_hash) = node_expression(value_node, ctx.source);
+    let switch_branch = format!("switch:{}", sd_core::hash::short_hex(&expression_hash));
+    out.push(make_control_node(
+        ControlKind::Switch,
+        expression,
+        expression_hash,
+        range(value_node),
+        ctx,
+        branch_path,
+        None,
+    ));
+    walk_control_nodes(value_node, ctx, branch_path, out);
+
+    let mut arm_scope = branch_path.clone();
+    arm_scope.push(switch_branch);
+    let Some(body) = node.child_by_field_name("body") else {
+        return;
+    };
+    for case in named_children(body) {
+        match case.kind() {
+            "switch_case" => {
+                let Some(value) = case.child_by_field_name("value") else {
+                    walk_control_nodes(case, ctx, &mut arm_scope, out);
+                    continue;
+                };
+                let (label_text, label_hash) = node_expression(value, ctx.source);
+                out.push(make_control_node(
+                    ControlKind::SwitchArm,
+                    label_text.clone(),
+                    label_hash,
+                    range(value),
+                    ctx,
+                    &arm_scope,
+                    Some(label_text.clone()),
+                ));
+                walk_control_nodes(value, ctx, &mut arm_scope, out);
+                let mut case_path = arm_scope.clone();
+                case_path.push(format!("case:{label_text}"));
+                if let Some(body) = case.child_by_field_name("body") {
+                    walk_control_nodes(body, ctx, &mut case_path, out);
+                }
+            }
+            "switch_default" => {
+                let (label_text, label_hash) = text_expression("default");
+                out.push(make_control_node(
+                    ControlKind::SwitchArm,
+                    label_text.clone(),
+                    label_hash,
+                    range(case),
+                    ctx,
+                    &arm_scope,
+                    Some(label_text.clone()),
+                ));
+                let mut case_path = arm_scope.clone();
+                case_path.push("case:default".to_string());
+                if let Some(body) = case.child_by_field_name("body") {
+                    walk_control_nodes(body, ctx, &mut case_path, out);
+                }
+            }
+            "comment" => {}
+            _ => walk_control_nodes(case, ctx, &mut arm_scope, out),
+        }
+    }
+}
+
+fn walk_ternary_expression(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let Some(raw_condition) = node.child_by_field_name("condition") else {
+        walk_named_children(node, ctx, branch_path, out);
+        return;
+    };
+    let condition = unwrap_parentheses(raw_condition);
+    let (expression, expression_hash) = node_expression(condition, ctx.source);
+    out.push(make_control_node(
+        ControlKind::Ternary,
+        expression,
+        expression_hash,
+        range(condition),
+        ctx,
+        branch_path,
+        None,
+    ));
+    walk_control_nodes(condition, ctx, branch_path, out);
+    for (field, label) in [
+        ("consequence", "ternary:true"),
+        ("alternative", "ternary:false"),
+    ] {
+        if let Some(child) = node.child_by_field_name(field) {
+            let mut path = branch_path.clone();
+            path.push(label.to_string());
+            walk_control_nodes(child, ctx, &mut path, out);
+        }
+    }
+}
+
+fn walk_loop_statement(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    let Some(raw_condition) = node.child_by_field_name("condition") else {
+        walk_named_children(node, ctx, branch_path, out);
+        return;
+    };
+    let condition = unwrap_parentheses(raw_condition);
+    let (expression, expression_hash) = node_expression(condition, ctx.source);
+    out.push(make_control_node(
+        ControlKind::Loop,
+        expression,
+        expression_hash,
+        range(condition),
+        ctx,
+        branch_path,
+        None,
+    ));
+    walk_control_nodes(condition, ctx, branch_path, out);
+    if let Some(body) = node.child_by_field_name("body") {
+        let mut path = branch_path.clone();
+        path.push("loop:body".to_string());
+        walk_control_nodes(body, ctx, &mut path, out);
+    }
+}
+
+fn walk_for_statement(
+    node: Node<'_>,
+    ctx: &ControlContext<'_>,
+    branch_path: &mut Vec<String>,
+    out: &mut Vec<ControlNode>,
+) {
+    if let Some(condition) = node.child_by_field_name("condition") {
+        if !matches!(condition.kind(), ";" | "empty_statement") {
+            let expression_node = unwrap_parentheses(condition);
+            let (expression, expression_hash) = node_expression(expression_node, ctx.source);
+            if !expression.is_empty() {
+                out.push(make_control_node(
+                    ControlKind::Loop,
+                    expression,
+                    expression_hash,
+                    range(expression_node),
+                    ctx,
+                    branch_path,
+                    None,
+                ));
+            }
+            walk_control_nodes(expression_node, ctx, branch_path, out);
+        } else {
+            walk_control_nodes(condition, ctx, branch_path, out);
+        }
+    }
+    for field in ["initializer", "increment"] {
+        if let Some(child) = node.child_by_field_name(field) {
+            walk_control_nodes(child, ctx, branch_path, out);
+        }
+    }
+    if let Some(body) = node.child_by_field_name("body") {
+        let mut path = branch_path.clone();
+        path.push("loop:body".to_string());
+        walk_control_nodes(body, ctx, &mut path, out);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

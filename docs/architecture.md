@@ -107,6 +107,14 @@ must not become one symbol move per child. Modules/namespaces are extracted as
 `module` symbols for inspection, but their add/remove/rename/move is reported
 through the container layer. Classes and structs remain ordinary symbols.
 
+Control nodes are a third, additive layer. A `ControlNode` records a runtime
+predicate with kind, expression text/hash, enclosing declaration/container,
+source range, branch path/labels and parse quality. `sd-core/src/control.rs`
+matches them inside their scope and emits `control_changes`; it does not change
+symbol matching. Only the TypeScript/JavaScript/TSX adapter extracts control
+nodes in this revision. `control_coverage.files_unsupported` makes the gap
+explicit. See [control-nodes.md](control-nodes.md).
+
 ## Extraction adapters
 
 Every code language is a `LanguageAdapter` in `sd-lang`, and the registry in

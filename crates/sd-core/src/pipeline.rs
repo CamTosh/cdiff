@@ -7,8 +7,8 @@ use crate::detail::{attach_hunks, HunkSource};
 use crate::matcher;
 use crate::model::{FileUnit, ParseQuality};
 use crate::schema::{
-    compute_aggregates, Change, ContainerChange, Coverage, Detail, DiffResponse, EffectiveMode,
-    Options, SkippedFile, Stats, Timings, Warning,
+    compute_aggregates, Change, ContainerChange, ControlCoverage, Coverage, Detail, DiffResponse,
+    EffectiveMode, Options, SkippedFile, Stats, Timings, Warning,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -135,11 +135,18 @@ pub fn build_response(
         stats,
         warnings,
     )
+    .with_control_changes(result.control_changes)
+    .with_control_coverage(ControlCoverage::new(
+        old.control_nodes.len(),
+        new.control_nodes.len(),
+        usize::from(changed && !new.language.extracts_control_nodes()),
+    ))
     .with_coverage(coverage)
     .with_aggregates(aggregates);
     if options.detail == Detail::Digest {
         response.changes.clear();
         response.container_changes.clear();
+        response.control_changes.clear();
     }
     response.detail = options.detail;
     response

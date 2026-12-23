@@ -103,6 +103,15 @@ signature change has the same JSON shape everywhere, and a structural change
 (namespace/impl/extension/module) is reported in a separate
 `container_changes` array.
 
+Runtime conditions are a separate additive layer. The TypeScript/JavaScript/TSX
+adapter extracts `if`, guard, `switch`/`switch`-arm, loop-test and ternary
+conditions into `control_changes`, with their expression, enclosing declaration,
+branch path and source range. Other adapters do not extract control nodes yet;
+`control_coverage.files_unsupported` says how many changed files that affected.
+A condition delta never changes `changes`, `stats.semantic_changes` or risk. See
+[docs/control-nodes.md](docs/control-nodes.md) for the identity policy and
+ambiguity rules.
+
 JSON, YAML, TOML, Markdown and SQL use conservative line/structure extractors
 rather than tree-sitter. They are heuristic, but they are honest: a malformed
 JSON file is reported as `parse_degraded` with a whole-document change, never as
@@ -610,7 +619,7 @@ cdiff --format json --from HEAD~10 --to HEAD
 Example TOON output (trimmed):
 
 ```text
-v: "1.4"
+v: "1.5"
 lang: typescript
 summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high

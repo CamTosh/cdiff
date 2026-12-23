@@ -10,7 +10,7 @@ appear once in `files`; change rows refer to numeric file IDs.
 ## Example
 
 ```text
-v: "1.4"
+v: "1.5"
 lang: typescript
 summary: "2 changes, 0 container changes, 1 file change, 2 of 3 parsed, 8 lines, 27ms, 1 unparsed"
 risk: high
@@ -39,7 +39,7 @@ skipped[1]{path,reason}:
 
 | Field | Meaning |
 |---|---|
-| `v` | TOON view version (`1.4`) |
+| `v` | TOON view version (`1.5`) |
 | `lang` | language name (`typescript`, `python`, `rust`, `cpp`, `csharp`, …) or `mixed` |
 | `summary` | semantic changes, container changes, file changes, parsed/total files, changed lines, engine ms, unparsed count |
 | `risk` | `low`, `medium` or `high` |
@@ -48,6 +48,8 @@ skipped[1]{path,reason}:
 | `commit` | short SHA when the range contains exactly one commit |
 | `detail` | `manifest`, `summary`, `digest` or `full` |
 | `coverage` | compact parsed/skipped/degraded/generated/manifest counters; see JSON `coverage` |
+| `control_coverage` | languages that extract control nodes, old/new node counts, unsupported changed files |
+| `controls` | one row per condition delta: `n,type,kind,expression,old_file,old_line,new_file,new_line,confidence,flags,scope,branch,label` |
 | `aggregates` | whole-set totals before paging (`changes`, `files_seen`, `files_with_changes`, `breaking`); present for semantic detail levels |
 | `agg_kind` | one row per symbol kind: `kind,changes,breaking` |
 | `agg_role` | one row per role: `role,changes,breaking` |
@@ -121,7 +123,7 @@ The full JSON contains engine metadata, evidence arrays, attributes, timings and
 nested locations. The TOON view keeps only the decision surface and uses
 tabular rows. On the repository fixtures the compact projection has historically
 measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.4 fields
-(coverage, hunks, impact, aggregates) add detail but stay bounded by `--limit`,
+(coverage, hunks, impact, aggregates) and 1.5 control fields add detail but stay bounded by `--limit`,
 `--snippet-lines` and `--impact-sites`.
 
 ## Refs view
@@ -130,7 +132,7 @@ measured about 61–64% fewer `cl100k_base` tokens than JSON; the 1.4 fields
 diff, so it has no `changes`/`coverage` tables):
 
 ```text
-v: "1.4"
+v: "1.5"
 symbol: User.fetch
 pattern: fetch
 method: index

@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-sd-core = { version = "0.3.2", path = "../sd-core" }
-sd-engine = { version = "0.3.2", path = "../sd-engine" }
-sd-format = { version = "0.3.2", path = "../sd-format" }
+sd-core = { version = "0.3.3", path = "../sd-core" }
+sd-engine = { version = "0.3.3", path = "../sd-engine" }
+sd-format = { version = "0.3.3", path = "../sd-format" }
 serde_json.workspace = true

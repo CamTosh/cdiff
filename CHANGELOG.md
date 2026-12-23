@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.3 — 2026-12-23
+
+`schema_version` is `1.5`. All changes are additive.
+
+### Added
+
+- **Runtime control nodes.** TypeScript/JavaScript/TSX now extract `if`, guard,
+  `switch` and `switch`-arm, loop-test and ternary conditions as entities
+  separate from declarations. A condition change no longer appears only as the
+  enclosing function `modify`.
+- **`control_changes`** reports `add`/`remove`/`modify`/`move` deltas with
+  expression text and token hash, enclosing declaration/container, source range,
+  branch path/labels, match evidence, confidence and ambiguity attributes.
+- **`control_coverage`** reports which languages extract control nodes, the
+  old/new node counts and how many changed parsed files are in unsupported
+  languages. An empty `control_changes` is not silently presented as "no
+  condition changed".
+- Identity policy: content-addressed ids inside file/enclosing/container/branch
+  scope; exact-expression anchors; in-place expression changes are `modify`;
+  unique same-expression moves are `move`; duplicate gaps and multiple move
+  candidates are explicitly `ambiguous`; moved-and-changed conditions are
+  remove + add. See [docs/control-nodes.md](docs/control-nodes.md).
+- Text and TOON views include control rows and control coverage. JSON remains
+  the lossless contract for evidence and attributes.
+- New extraction tests (`crates/sd-lang/tests/controls.rs`) and engine tests
+  (`crates/sd-engine/tests/controls.rs`) cover duplicate conditions, insertion
+  above, branch separation, moves, remove/re-add, unsupported languages, merge
+  commits and squash-style commits.
+
 ## 0.3.2 — 2026-12-14
 
 Patch release. `schema_version` remains `1.4`.

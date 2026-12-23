@@ -15,7 +15,7 @@
   including untracked files in a worktree comparison. A no-change result is
   always qualified by parsed/unparsed counts; read `coverage` and `detail`
   before trusting a negative.
-- **Stable**: JSON is the contract, schema `1.4` is additive over `1.3`.
+- **Stable**: JSON is the contract, schema `1.5` is additive over `1.4`.
   TOON is the token-efficient projection of the same data.
 - **Fast**: one process, no daemon, no state, no Rust at runtime.
 

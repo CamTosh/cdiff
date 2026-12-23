@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::model::{ContainerKind, Language, SourceRange, SymbolKind};
+use crate::model::{ContainerKind, ControlKind, Language, SourceRange, SymbolKind};
 
-pub const SCHEMA_VERSION: &str = "1.4";
+pub const SCHEMA_VERSION: &str = "1.5";
 
 /// How much of the semantic detail the caller asked for.
 ///
@@ -216,6 +216,14 @@ pub struct DiffResponse {
     pub detail: Detail,
     pub changes: Vec<Change>,
     pub container_changes: Vec<ContainerChange>,
+    /// Runtime condition add/remove/modify/move deltas. Additive and separate
+    /// from `changes`; only adapters that extract control nodes produce rows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub control_changes: Vec<ControlChange>,
+    /// Which changed files and languages condition extraction covered. A file in
+    /// a language without a control extractor contributes no rows; this ledger
+    /// makes that limitation explicit instead of implying "no condition changed".
+    pub control_coverage: ControlCoverage,
     pub file_changes: Vec<FileChange>,
     pub dependency_changes: Vec<DependencyChange>,
     pub summary: String,
@@ -332,6 +340,85 @@ pub struct ChangeHunk {
 pub struct LineRange {
     pub start_line: u32,
     pub end_line: u32,
+}
+
+/// One side of a control-node change.
+#[derive(Clone, Debug, Serialize)]
+pub struct ControlLocation {
+    pub file: String,
+    pub id: String,
+    pub kind: ControlKind,
+    pub expression: String,
+    /// Hexadecimal token hash of the expression.
+    pub expression_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enclosing: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    pub range: SourceRange,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub branch_path: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Coverage ledger for condition extraction.
+#[derive(Clone, Debug, Serialize)]
+pub struct ControlCoverage {
+    /// Languages whose adapters extract control nodes in this build.
+    pub supported_languages: Vec<String>,
+    pub nodes_old: usize,
+    pub nodes_new: usize,
+    /// Changed files parsed in a language without a control extractor.
+    pub files_unsupported: usize,
+}
+
+impl ControlCoverage {
+    pub fn new(nodes_old: usize, nodes_new: usize, files_unsupported: usize) -> Self {
+        Self {
+            supported_languages: Language::ALL
+                .iter()
+                .filter(|language| language.extracts_control_nodes())
+                .map(|language| language.as_str().to_string())
+                .collect(),
+            nodes_old,
+            nodes_new,
+            files_unsupported,
+        }
+    }
+}
+
+impl Default for ControlCoverage {
+    fn default() -> Self {
+        Self::new(0, 0, 0)
+    }
+}
+
+/// One runtime condition delta.
+///
+/// Identity policy: a condition is matched inside its scope (file, enclosing
+/// declaration, container, branch path and kind family). Unchanged expressions
+/// anchor the scope; equal-length residual segments are paired in order as
+/// `modify`; unequal segments become remove + add rather than a guess. A unique
+/// expression that disappears from one scope and appears in another is a
+/// `move`. Duplicate candidates are left as remove + add with
+/// `attributes.ambiguous = true`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ControlChange {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: ChangeType,
+    pub control_kind: ControlKind,
+    pub language: Language,
+    /// New expression for add/modify/move, old expression for remove.
+    pub expression: String,
+    pub old: Option<ControlLocation>,
+    pub new: Option<ControlLocation>,
+    pub confidence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence_bucket: Option<ConfidenceBucket>,
+    pub evidence: Vec<String>,
+    pub attributes: BTreeMap<String, Value>,
 }
 
 impl LineRange {
@@ -1357,6 +1444,8 @@ impl DiffResponse {
             detail: Detail::Full,
             changes,
             container_changes,
+            control_changes: Vec::new(),
+            control_coverage: ControlCoverage::default(),
             file_changes,
             dependency_changes,
             summary,
@@ -1374,6 +1463,18 @@ impl DiffResponse {
     /// Attach whole-set aggregates computed before paging.
     pub fn with_aggregates(mut self, aggregates: Aggregates) -> Self {
         self.aggregates = Some(aggregates);
+        self
+    }
+
+    /// Attach condition deltas produced by a control-node-aware matcher.
+    pub fn with_control_changes(mut self, control_changes: Vec<ControlChange>) -> Self {
+        self.control_changes = control_changes;
+        self
+    }
+
+    /// Attach the condition-extraction coverage ledger.
+    pub fn with_control_coverage(mut self, control_coverage: ControlCoverage) -> Self {
+        self.control_coverage = control_coverage;
         self
     }
 

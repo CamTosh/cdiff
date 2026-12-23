@@ -17,6 +17,7 @@ struct ToonReport<'a> {
     commit: Option<String>,
     detail: &'a str,
     coverage: String,
+    control_coverage: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<String>,
     /// Whole-set totals for the filtered change set, before paging.
@@ -30,6 +31,8 @@ struct ToonReport<'a> {
     agg_group: Vec<AggGroupRow<'a>>,
     files: Vec<FileRow<'a>>,
     changes: Vec<ChangeRow<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    controls: Vec<ControlRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     container_changes: Vec<ContainerRow<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -101,6 +104,24 @@ struct ChangeRow<'a> {
     confidence: u32,
     flags: String,
     role: &'static str,
+}
+
+#[derive(Serialize)]
+struct ControlRow<'a> {
+    n: usize,
+    #[serde(rename = "type")]
+    change_type: &'a str,
+    kind: &'a str,
+    expression: &'a str,
+    old_file: usize,
+    old_line: u32,
+    new_file: usize,
+    new_line: u32,
+    confidence: u32,
+    flags: String,
+    scope: &'a str,
+    branch: String,
+    label: &'a str,
 }
 
 #[derive(Serialize)]
@@ -221,6 +242,14 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         }
     }
     for change in &response.container_changes {
+        if let Some(location) = &change.old {
+            paths.insert(location.file.as_str());
+        }
+        if let Some(location) = &change.new {
+            paths.insert(location.file.as_str());
+        }
+    }
+    for change in &response.control_changes {
         if let Some(location) = &change.old {
             paths.insert(location.file.as_str());
         }
@@ -481,6 +510,13 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         response.coverage.skipped_truncated,
         scope
     );
+    let control_coverage = format!(
+        "langs={} nodes_old={} nodes_new={} unsupported={}",
+        response.control_coverage.supported_languages.join(","),
+        response.control_coverage.nodes_old,
+        response.control_coverage.nodes_new,
+        response.control_coverage.files_unsupported
+    );
 
     let (aggregates, agg_kind, agg_role, agg_group) = match &response.aggregates {
         Some(aggregates) => (
@@ -617,6 +653,60 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         })
         .collect();
 
+    let controls: Vec<ControlRow<'_>> = response
+        .control_changes
+        .iter()
+        .enumerate()
+        .map(|(idx, change)| {
+            let old = change.old.as_ref();
+            let new = change.new.as_ref();
+            let location = new.or(old);
+            let mut flags = String::new();
+            if change
+                .attributes
+                .get("ambiguous")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+            {
+                flags.push('A');
+            }
+            if change.confidence < 0.80 {
+                flags.push('?');
+            }
+            if change
+                .evidence
+                .iter()
+                .any(|evidence| evidence == "parse_degraded")
+            {
+                flags.push('D');
+            }
+            if flags.is_empty() {
+                flags.push('x');
+            }
+            ControlRow {
+                n: idx + 1,
+                change_type: change.kind.as_str(),
+                kind: change.control_kind.as_str(),
+                expression: &change.expression,
+                old_file: file_id(old.map(|value| value.file.as_str())),
+                old_line: old.map(|value| value.range.start_line).unwrap_or(0),
+                new_file: file_id(new.map(|value| value.file.as_str())),
+                new_line: new.map(|value| value.range.start_line).unwrap_or(0),
+                confidence: (change.confidence * 100.0).round() as u32,
+                flags,
+                scope: location
+                    .and_then(|value| value.enclosing.as_deref().or(value.container.as_deref()))
+                    .unwrap_or(""),
+                branch: location
+                    .map(|value| value.branch_path.join("/"))
+                    .unwrap_or_default(),
+                label: location
+                    .and_then(|value| value.label.as_deref())
+                    .unwrap_or(""),
+            }
+        })
+        .collect();
+
     let file_changes: Vec<FileChangeRow> = response
         .file_changes
         .iter()
@@ -747,6 +837,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
         commit,
         detail: response.detail.as_str(),
         coverage,
+        control_coverage,
         page,
         aggregates,
         agg_kind,
@@ -758,6 +849,7 @@ pub fn render(response: &DiffResponse) -> Result<String> {
             files
         },
         changes,
+        controls,
         container_changes,
         renames,
         signatures,

@@ -59,6 +59,21 @@ the five document formats are described in the last section.
 `*` Java/C# top-level functions are represented as methods in their source
 model; the extractor reports the declarations that exist.
 
+## Control nodes
+
+This is a separate capability from declaration extraction. The matrix records
+what the extractor can represent; see [control-nodes.md](control-nodes.md) for
+the identity policy.
+
+| Language | if | guard | switch / arms | loop tests | ternary | match / arms | catch conditions |
+|---|---|---|---|---|---|---|---|
+| TypeScript / TSX / JavaScript | ✅ | ✅ (early-exit `if`) | ✅ | ✅ | ✅ | n/a | n/a (catch has no condition) |
+| Other code languages | — | — | — | — | — | — | — |
+| Documents | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+
+Unsupported languages contribute `control_coverage.files_unsupported`; they are
+never reported as "no condition changed".
+
 Notes on partial cells (`◐`):
 
 - **constants/globals** are partial where only some public forms are extracted:

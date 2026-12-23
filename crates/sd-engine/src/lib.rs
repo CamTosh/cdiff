@@ -10,14 +10,14 @@ use sd_core::impact::{
     attach_impact, attach_indexed_impact, column_of, mark_not_checked, search_name, ReferenceHit,
 };
 use sd_core::matcher::{diff_symbols_with_containers, MatchContext};
-use sd_core::model::{Container, Language, ParseQuality, Symbol};
+use sd_core::model::{Container, ControlNode, Language, ParseQuality, Symbol};
 use sd_core::pipeline::{
     build_response, line_stats_full, retain_kinds, retain_public, InputTimings,
 };
 use sd_core::schema::{
-    Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode, ImpactSite,
-    ImpactStatus, Options, ReferenceKind, RefsResponse, RequestSource, SkipReason, SkippedFile,
-    Stats, Timings, Warning,
+    ControlCoverage, Coverage, Detail, DiffRequest, DiffResponse, EffectiveMode, ImpactMode,
+    ImpactSite, ImpactStatus, Options, ReferenceKind, RefsResponse, RequestSource, SkipReason,
+    SkippedFile, Stats, Timings, Warning,
 };
 use sd_git::{GitFilePair, GitRepo, GrepSide};
 
@@ -121,6 +121,8 @@ struct ParsedGitFile {
     new_symbols: Vec<Symbol>,
     old_containers: Vec<Container>,
     new_containers: Vec<Container>,
+    old_control_nodes: Vec<ControlNode>,
+    new_control_nodes: Vec<ControlNode>,
     old_imports: Vec<String>,
     new_imports: Vec<String>,
     warnings: Vec<Warning>,
@@ -147,6 +149,8 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         new_symbols: Vec::new(),
         old_containers: Vec::new(),
         new_containers: Vec::new(),
+        old_control_nodes: Vec::new(),
+        new_control_nodes: Vec::new(),
         old_imports: Vec::new(),
         new_imports: Vec::new(),
         warnings: Vec::new(),
@@ -270,6 +274,7 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         }
         result.old_symbols = unit.symbols;
         result.old_containers = unit.containers;
+        result.old_control_nodes = unit.control_nodes;
         result.old_imports = unit.imports;
     }
     if let Some(unit) = new_unit {
@@ -283,6 +288,7 @@ fn parse_git_pair(pair: &GitFilePair, options: &Options) -> ParsedGitFile {
         }
         result.new_symbols = unit.symbols;
         result.new_containers = unit.containers;
+        result.new_control_nodes = unit.control_nodes;
         result.new_imports = unit.imports;
     }
 
@@ -454,6 +460,8 @@ impl Engine {
         let mut new_symbols = Vec::new();
         let mut old_containers = Vec::new();
         let mut new_containers = Vec::new();
+        let mut old_control_nodes = Vec::new();
+        let mut new_control_nodes = Vec::new();
         let mut warnings: Vec<Warning> = git_diff
             .warnings
             .iter()
@@ -473,6 +481,7 @@ impl Engine {
         let mut insertions = 0usize;
         let mut deletions = 0usize;
         let mut files_parsed = 0usize;
+        let mut control_files_unsupported = 0usize;
         let mut files_degraded = 0usize;
         let mut generated_files = 0usize;
         let mut dependency_changes = Vec::new();
@@ -491,6 +500,9 @@ impl Engine {
             }
             if let Some(language) = parsed.language {
                 files_parsed += 1;
+                if !language.extracts_control_nodes() {
+                    control_files_unsupported += 1;
+                }
                 languages.insert(language.as_str());
                 if first_language.is_none() {
                     first_language = Some(language);
@@ -507,6 +519,8 @@ impl Engine {
             new_symbols.extend(parsed.new_symbols);
             old_containers.extend(parsed.old_containers);
             new_containers.extend(parsed.new_containers);
+            old_control_nodes.extend(parsed.old_control_nodes);
+            new_control_nodes.extend(parsed.new_control_nodes);
             lines_changed += parsed.lines_changed;
             diff_hunks += parsed.diff_hunks;
             insertions += parsed.insertions;
@@ -533,6 +547,11 @@ impl Engine {
             &new_containers,
             options,
             &context,
+        );
+        result.control_changes = sd_core::diff_control_nodes(
+            &old_control_nodes,
+            &new_control_nodes,
+            &context.file_moves,
         );
         retain_kinds(&mut result.changes, options);
         if options.public_only {
@@ -718,6 +737,12 @@ impl Engine {
             stats,
             warnings,
         )
+        .with_control_changes(result.control_changes)
+        .with_control_coverage(ControlCoverage::new(
+            old_control_nodes.len(),
+            new_control_nodes.len(),
+            control_files_unsupported,
+        ))
         .with_coverage(coverage)
         .with_aggregates(aggregates);
         if languages.len() > 1 {
@@ -729,6 +754,7 @@ impl Engine {
         if options.detail == Detail::Digest {
             response.changes.clear();
             response.container_changes.clear();
+            response.control_changes.clear();
         }
         response.detail = options.detail;
         if options.detail != Detail::Digest {
